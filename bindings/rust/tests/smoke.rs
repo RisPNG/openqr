@@ -1,6 +1,31 @@
 use openqr::{
-    ErrorCorrection, ImageFormat, Options, StyleCategory, generate, style_preview, styles,
+    ErrorCorrection, ImageFormat, Mode, Options, StampCorners, StampRotation, StyleCategory,
+    generate, style_preview, styles,
 };
+
+#[test]
+fn repeated_stamps_without_a_center() {
+    let options = Options {
+        version: 4,
+        scale: 6,
+        ..Options::default()
+    };
+    let source = generate(b"Artwork", None, None, &options).unwrap();
+    let options = Options {
+        mode: Mode::Stamps,
+        stamp_corners: StampCorners::Centers,
+        stamp_rotation: StampRotation::Full,
+        stamp_center: false,
+        ..options
+    };
+    let image = source.get(0).unwrap().image;
+    let batch = generate(b"Stamps", Some(image), None, &options).unwrap();
+    let result = batch.get(0).unwrap();
+    assert_eq!(result.mode, Mode::Stamps);
+    assert_eq!(result.verified_frames, 1);
+    assert_eq!(result.changed_codewords, 0);
+    assert_eq!(result.payload, b"Stamps");
+}
 
 #[test]
 fn generate_literal_bytes_and_borrow_every_result_buffer() {

@@ -625,7 +625,7 @@ Image prepare_background(const Image& image) {
 
 PreparedArtwork prepare_reference(const Animation& reference, const Image* background,
                                   std::uint32_t background_rgba, bool color,
-                                  double contrast, double brightness, bool mosaic) {
+                                  double contrast, double brightness, bool mosaic, bool preserve_alpha) {
     if (!std::isfinite(contrast) || contrast < .1 || contrast > 3 || !std::isfinite(brightness) || brightness < .1 || brightness > 3)
         throw ImageError("Contrast and brightness must be between 0.1 and 3.");
     Image backdrop{512, 512, std::vector<std::uint8_t>(512 * 512 * 4)};
@@ -647,7 +647,7 @@ PreparedArtwork prepare_reference(const Animation& reference, const Image* backg
         if (mosaic && result.matte != std::array<std::uint8_t, 3>{255, 255, 255})
             result.backdrop_overlay = std::move(overlay);
     }
-    Image shaping{512, 512, std::vector<std::uint8_t>(512 * 512 * 4, 255)};
+    Image shaping{512, 512, std::vector<std::uint8_t>(512 * 512 * 4, preserve_alpha ? 0 : 255)};
     composite_image(shaping, backdrop);
     const bool adjust = !color || contrast != 1 || brightness != 1;
     for (const auto& frame : reference.frames) {

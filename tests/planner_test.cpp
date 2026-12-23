@@ -137,6 +137,26 @@ int main() {
                 require(design.colors == designs.front().colors, "Artwork reduction changed original ink colors");
             }
         }
+        for (int version = 1; version <= 40; ++version) {
+            const auto code = openqr::encode_qr(bytes("QR"), version, 'H');
+            const auto stamps = openqr::design_stamps(code, 42, 2, .55, 1);
+            const int size = code.size;
+            const int radius = stamps.center_side / 2;
+            require(radius > 0, "The reference should fit in an H-level code");
+            std::vector<int> coverage(code.matrix.size());
+            for (const auto& stamp : stamps.body) {
+                require(std::abs(stamp.angle) <= .55, "Stamp rotation exceeded the requested range");
+                for (int y = stamp.row; y < stamp.row + stamp.side; ++y)
+                    for (int x = stamp.column; x < stamp.column + stamp.side; ++x)
+                        ++coverage.at(y * size + x);
+            }
+            for (int index = 0; index < size * size; ++index) {
+                const bool center = std::abs(index / size - stamps.center_row) <= radius && std::abs(index % size - size / 2) <= radius;
+                const bool writable = code.roles[index] == openqr::ModuleRole::data || code.roles[index] == openqr::ModuleRole::remainder;
+                require(!center || writable, "A fixed pattern would cover the center image");
+                require(coverage[index] == (writable && !center && code.matrix[index]), "Stamps must cover each remaining dark data module exactly once");
+            }
+        }
         for (std::uint8_t gray : {127, 128}) {
             openqr::Image flat{21, 21, std::vector<std::uint8_t>(21 * 21 * 4, 255)};
             for (int index = 0; index < 21 * 21; ++index) {

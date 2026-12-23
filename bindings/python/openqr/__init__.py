@@ -12,6 +12,10 @@ import sys
 
 __all__ = ["Engine", "Generated", "GeneratedBatch", "OpenQRError", "SkippedVersion", "generate"]
 
+_MODES = ("mosaic", "picture", "stamps")
+_STAMP_CORNERS = {"frames": 0, "classic": 256, "centers": 512}
+_STAMP_ROTATIONS = {"tilt": 0, "upright": 1024, "full": 2048}
+
 
 class _Bytes(ctypes.Structure):
     _fields_ = [("data", ctypes.POINTER(ctypes.c_uint8)), ("size", ctypes.c_size_t)]
@@ -167,7 +171,7 @@ class Engine:
             self._lib.openqr_buffer_destroy(buffer)
             self._lib.openqr_error_destroy(error)
 
-    def generate(self, payload: str | bytes, reference: bytes | None = None, *, mode: str = "mosaic", version: int | None = None, seed: int | None = None, recovery_margin: int = 2, scale: int = 12, color: bool = True, contrast: float = 1, brightness: float = 1, vary_url: bool = False, background_color: str | int = "transparent", background_image: bytes | None = None, randomize_seed: bool = False, body_shape: str = "rounded", eye_frame: str = "rounded-dots", eye_ball: str = "dots", error_correction: str | None = None) -> GeneratedBatch:
+    def generate(self, payload: str | bytes, reference: bytes | None = None, *, mode: str = "mosaic", version: int | None = None, seed: int | None = None, recovery_margin: int = 2, scale: int = 12, color: bool = True, contrast: float = 1, brightness: float = 1, vary_url: bool = False, background_color: str | int = "transparent", background_image: bytes | None = None, randomize_seed: bool = False, body_shape: str = "rounded", eye_frame: str = "rounded-dots", eye_ball: str = "dots", error_correction: str | None = None, stamp_corners: str = "frames", stamp_rotation: str = "tilt", stamp_center: bool = True) -> GeneratedBatch:
         if isinstance(payload, str):
             payload = payload.encode("utf-8")
         elif not isinstance(payload, bytes):
@@ -177,8 +181,12 @@ class Engine:
                 raise ValueError(f"{name} must be an unsigned 32-bit integer")
         if version == 0:
             raise ValueError("version must be between 1 and 40, or None for all versions")
-        if mode not in ("mosaic", "picture"):
-            raise ValueError("mode must be mosaic or picture")
+        if mode not in _MODES:
+            raise ValueError("mode must be mosaic, picture, or stamps")
+        if stamp_corners not in _STAMP_CORNERS:
+            raise ValueError("stamp_corners must be classic, centers, or frames")
+        if stamp_rotation not in _STAMP_ROTATIONS:
+            raise ValueError("stamp_rotation must be upright, tilt, or full")
         if error_correction not in (None, "L", "M", "Q", "H"):
             raise ValueError("error_correction must be L, M, Q, H, or None for automatic selection")
         if any("\0" in style for style in (body_shape, eye_frame, eye_ball)):
@@ -211,7 +219,8 @@ class Engine:
         request.options.seed = seed or 0
         request.options.flags = int(bool(color)) | (2 if vary_url else 0) | (4 if seed is not None else 0) | (8 if randomize_seed else 0)
         request.options.flags |= {None: 0, "L": 16, "M": 32, "Q": 64, "H": 128}[error_correction]
-        request.options.mode = 0 if mode == "mosaic" else 1
+        request.options.mode = _MODES.index(mode)
+        request.options.flags |= _STAMP_CORNERS[stamp_corners] | _STAMP_ROTATIONS[stamp_rotation] | (0 if stamp_center else 4096)
         request.options.recovery_margin = recovery_margin
         request.options.scale = scale
         request.options.contrast = contrast
@@ -236,7 +245,7 @@ class Engine:
                 values = {name: ctypes.string_at(getattr(entry, name).data, getattr(entry, name).size) for name in ("payload", "image", "preview", "svg", "target_preview")}
                 entries.append(Generated(
                     image=values["image"], preview=values["preview"], image_format="PNG" if entry.format == 0 else "GIF", svg=values["svg"] or None,
-                    payload=values["payload"], version=entry.version, mode="mosaic" if entry.mode == 0 else "picture",
+                    payload=values["payload"], version=entry.version, mode=_MODES[entry.mode],
                     verified_frames=entry.verified_frames, total_frames=entry.total_frames, changed_codewords=entry.changed_codewords,
                     block_errors=tuple(entry.block_errors[i] for i in range(entry.block_count)), block_capacities=tuple(entry.block_capacities[i] for i in range(entry.block_count)),
                     target_preview=values["target_preview"] or None, seed=entry.seed, error_correction=entry.error_correction.decode("ascii"),

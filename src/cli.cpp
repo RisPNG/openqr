@@ -61,7 +61,10 @@ int main(int argc, char** argv) {
                     "  --payload-file FILE       Read literal payload bytes (including NUL)\n"
                     "  --reference FILE          Artwork PNG/APNG, JPEG, WebP, GIF, or ICO\n"
                     "  --background FILE         Still background image\n"
-                    "  --mode mosaic|picture     Artwork method (default mosaic)\n"
+                    "  --mode mosaic|picture|stamps  Artwork method (default mosaic)\n"
+                    "  --stamp-corners classic|centers|frames  Corner artwork (default frames)\n"
+                    "  --stamp-rotation upright|tilt|full      Stamp rotation (default tilt)\n"
+                    "  --no-stamp-center         Omit the large center image\n"
                     "  --version 1..40           Single version (default all versions)\n"
                     "  --seed 0..4294967295      Deterministic search seed\n"
                     "  --randomize-seed          Exclude the supplied seed\n"
@@ -88,6 +91,7 @@ int main(int argc, char** argv) {
             if (option == "--monochrome") { request.options.flags &= ~OPENQR_COLOR; continue; }
             if (option == "--vary-url") { request.options.flags |= OPENQR_VARY_URL; continue; }
             if (option == "--randomize-seed") { request.options.flags |= OPENQR_RANDOMIZE_SEED; continue; }
+            if (option == "--no-stamp-center") { request.options.flags |= OPENQR_STAMP_NO_CENTER; continue; }
             if (i + 1 >= argc) throw std::invalid_argument("Missing value for " + std::string(option));
             const std::string value = argv[++i];
             if (option == "--payload") { payload = value; has_payload = true; payload_from_file = false; }
@@ -99,8 +103,20 @@ int main(int argc, char** argv) {
             else if (option == "--eye-frame") frame = value;
             else if (option == "--eye-ball") ball = value;
             else if (option == "--mode") {
-                if (value != "mosaic" && value != "picture") throw std::invalid_argument("Mode must be mosaic or picture.");
-                request.options.mode = value == "mosaic" ? OPENQR_MOSAIC : OPENQR_PICTURE;
+                if (value == "mosaic") request.options.mode = OPENQR_MOSAIC;
+                else if (value == "picture") request.options.mode = OPENQR_PICTURE;
+                else if (value == "stamps") request.options.mode = OPENQR_STAMPS;
+                else throw std::invalid_argument("Mode must be mosaic, picture, or stamps.");
+            } else if (option == "--stamp-corners") {
+                request.options.flags &= ~(OPENQR_STAMP_CORNERS_CLASSIC | OPENQR_STAMP_CORNERS_CENTERS);
+                if (value == "classic") request.options.flags |= OPENQR_STAMP_CORNERS_CLASSIC;
+                else if (value == "centers") request.options.flags |= OPENQR_STAMP_CORNERS_CENTERS;
+                else if (value != "frames") throw std::invalid_argument("Stamp corners must be classic, centers, or frames.");
+            } else if (option == "--stamp-rotation") {
+                request.options.flags &= ~(OPENQR_STAMP_ROTATION_UPRIGHT | OPENQR_STAMP_ROTATION_FULL);
+                if (value == "upright") request.options.flags |= OPENQR_STAMP_ROTATION_UPRIGHT;
+                else if (value == "full") request.options.flags |= OPENQR_STAMP_ROTATION_FULL;
+                else if (value != "tilt") throw std::invalid_argument("Stamp rotation must be upright, tilt, or full.");
             } else if (option == "--error-correction") {
                 request.options.flags &= ~OPENQR_ERROR_CORRECTION_MASK;
                 if (value == "L") request.options.flags |= OPENQR_ERROR_CORRECTION_L;

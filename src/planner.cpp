@@ -63,6 +63,31 @@ QrCode encode_qr(std::span<const std::uint8_t> payload, int version, char error_
 
 namespace {
 
+std::vector<std::array<int, 8>> codeword_positions(const QrCode& qr) {
+    const int size = qr.size;
+    const std::size_t word_count = qr.codeword_blocks.size();
+    std::vector<std::array<int, 8>> positions(word_count);
+    std::size_t bit = 0;
+    for (int right = size - 1; right > 0; right -= 2) {
+        if (right == 6)
+            right = 5;
+        for (int vertical = 0; vertical < size; ++vertical) {
+            for (int offset = 0; offset < 2; ++offset) {
+                const int column = right - offset;
+                const bool upwards = ((right + 1) & 2) == 0;
+                const int row = upwards ? size - 1 - vertical : vertical;
+                if (qr.roles[row * size + column] == ModuleRole::data) {
+                    positions.at(bit / 8)[bit % 8] = row * size + column;
+                    ++bit;
+                }
+            }
+        }
+    }
+    if (bit != word_count * 8)
+        throw std::logic_error("QR codeword metadata does not match its placement.");
+    return positions;
+}
+
 std::array<double, 3> oklab(const std::uint8_t* rgb) {
     static const auto linear = [] {
         std::array<double, 256> values{};
@@ -225,26 +250,8 @@ std::vector<MosaicDesign> design_mosaics(const QrCode& qr, const MosaicReference
 
     const auto colors = color ? reference->ink_colors : std::vector<std::uint8_t>(cells * 3, 0);
 
-    const std::size_t word_count = qr.codeword_blocks.size();
-    std::vector<std::array<int, 8>> positions(word_count);
-    std::size_t bit = 0;
-    for (int right = size - 1; right > 0; right -= 2) {
-        if (right == 6)
-            right = 5;
-        for (int vertical = 0; vertical < size; ++vertical) {
-            for (int offset = 0; offset < 2; ++offset) {
-                const int column = right - offset;
-                const bool upwards = ((right + 1) & 2) == 0;
-                const int row = upwards ? size - 1 - vertical : vertical;
-                if (qr.roles[row * size + column] == ModuleRole::data) {
-                    positions.at(bit / 8)[bit % 8] = row * size + column;
-                    ++bit;
-                }
-            }
-        }
-    }
-    if (bit != word_count * 8)
-        throw std::logic_error("QR codeword metadata does not match its placement.");
+    const auto positions = codeword_positions(qr);
+    const std::size_t word_count = positions.size();
     NumPyPcg64 rng(seed);
     std::vector<double> ties(word_count);
     for (double& tie : ties)
@@ -420,6 +427,79 @@ std::vector<MosaicDesign> design_mosaics(const QrCode& qr, const MosaicReference
     }
     std::stable_sort(candidates.begin(), candidates.end(), [](const MosaicDesign& a, const MosaicDesign& b) { return a.score < b.score; });
     return candidates;
+}
+
+StampDesign design_stamps(const QrCode& qr, std::uint32_t seed, int recovery_margin,
+                          double max_angle, double center_fraction) {
+    StampDesign design;
+    const int size = qr.size;
+    const int middle = size / 2;
+    design.block_errors.resize(qr.block_capacities.size());
+    auto available = qr.matrix;
+    const int limit = size / 5;
+    std::vector<int> clearance(size, limit);
+    for (int index = 0; index < size * size; ++index) {
+        if (qr.roles[index] == ModuleRole::data || qr.roles[index] == ModuleRole::remainder) continue;
+        available[index] = 0;
+        auto& radius = clearance[index / size];
+        radius = std::min(radius, std::abs(index % size - middle) - 1);
+    }
+    if (center_fraction > 0) {
+        int radius = 0;
+        design.center_row = middle;
+        for (int row = middle - limit; row <= middle + limit; ++row) {
+            int space = limit;
+            for (int y = row - limit; y <= row + limit; ++y)
+                space = std::min(space, std::max(std::abs(y - row) - 1, clearance[y]));
+            if (space > radius || (space == radius && std::abs(row - middle) < std::abs(design.center_row - middle))) {
+                radius = space;
+                design.center_row = row;
+            }
+        }
+        const auto positions = codeword_positions(qr);
+        std::vector<std::vector<int>> distances(qr.block_capacities.size());
+        for (std::size_t word = 0; word < positions.size(); ++word) {
+            int distance = size;
+            for (int index : positions[word])
+                distance = std::min(distance, std::max(std::abs(index / size - design.center_row), std::abs(index % size - middle)));
+            distances[qr.codeword_blocks[word]].push_back(distance);
+        }
+        for (std::size_t block = 0; block < distances.size(); ++block) {
+            auto& words = distances[block];
+            std::sort(words.begin(), words.end());
+            const int budget = std::max(0, qr.block_capacities[block] - recovery_margin);
+            if (budget < static_cast<int>(words.size()))
+                radius = std::min(radius, words[budget] - 1);
+        }
+        radius = static_cast<int>(radius * center_fraction);
+        if (radius > 0) {
+            design.center_side = radius * 2 + 1;
+            for (int row = design.center_row - radius; row <= design.center_row + radius; ++row)
+                std::fill_n(available.begin() + row * size + middle - radius, design.center_side, 0);
+            for (std::size_t block = 0; block < distances.size(); ++block) {
+                const auto& words = distances[block];
+                design.block_errors[block] = static_cast<int>(std::upper_bound(words.begin(), words.end(), radius) - words.begin());
+            }
+        }
+    }
+
+    CPythonRandom rng(seed | (static_cast<std::uint64_t>(qr.mask) << 32));
+    for (int row = 0; row < size; ++row) {
+        for (int column = 0; column < size; ++column) {
+            const int index = row * size + column;
+            if (!available[index]) continue;
+            int side = 1;
+            if (column + 1 < size && row + 1 < size && available[index + 1] &&
+                available[index + size] && available[index + size + 1] && rng.random() < .9) {
+                side = 2;
+                available[index + 1] = available[index + size] = available[index + size + 1] = 0;
+            }
+            const double angle = (rng.random() * 2 - 1) * max_angle;
+            const double width = side * (.95 + rng.random() * .14) * (1 - .05 * std::abs(std::sin(2 * angle)));
+            design.body.push_back({column, row, side, width, angle});
+        }
+    }
+    return design;
 }
 
 }

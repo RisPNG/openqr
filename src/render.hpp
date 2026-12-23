@@ -29,6 +29,17 @@ private:
     std::unique_ptr<Geometry> geometry_;
 };
 
+class StampRenderer {
+public:
+    StampRenderer(const Image& reference, int scale, std::uint32_t flags);
+    ~StampRenderer();
+    Image render(const QrCode& qr, const StampDesign& design) const;
+
+private:
+    struct Artwork;
+    std::unique_ptr<Artwork> artwork_;
+};
+
 std::span<const Style> body_styles();
 std::span<const Style> eye_frame_styles();
 std::span<const Style> eye_ball_styles();

@@ -31,7 +31,7 @@ typedef enum openqr_status {
     OPENQR_INTERNAL_ERROR = 5
 } openqr_status;
 
-typedef enum openqr_mode { OPENQR_MOSAIC = 0, OPENQR_PICTURE = 1 } openqr_mode;
+typedef enum openqr_mode { OPENQR_MOSAIC = 0, OPENQR_PICTURE = 1, OPENQR_STAMPS = 2 } openqr_mode;
 typedef enum openqr_format { OPENQR_PNG = 0, OPENQR_GIF = 1 } openqr_format;
 typedef enum openqr_style_category { OPENQR_BODY = 0, OPENQR_EYE_FRAME = 1, OPENQR_EYE_BALL = 2 } openqr_style_category;
 typedef enum openqr_flags {
@@ -44,7 +44,12 @@ typedef enum openqr_flags {
     OPENQR_ERROR_CORRECTION_Q = 64u,
     OPENQR_ERROR_CORRECTION_H = 128u,
     OPENQR_ERROR_CORRECTION_MASK = OPENQR_ERROR_CORRECTION_L | OPENQR_ERROR_CORRECTION_M |
-                                   OPENQR_ERROR_CORRECTION_Q | OPENQR_ERROR_CORRECTION_H
+                                   OPENQR_ERROR_CORRECTION_Q | OPENQR_ERROR_CORRECTION_H,
+    OPENQR_STAMP_CORNERS_CLASSIC = 256u,
+    OPENQR_STAMP_CORNERS_CENTERS = 512u,
+    OPENQR_STAMP_ROTATION_UPRIGHT = 1024u,
+    OPENQR_STAMP_ROTATION_FULL = 2048u,
+    OPENQR_STAMP_NO_CENTER = 4096u
 } openqr_flags;
 
 typedef struct openqr_bytes {

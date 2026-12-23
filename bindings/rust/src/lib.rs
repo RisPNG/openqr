@@ -101,6 +101,23 @@ unsafe extern "C" {
 pub enum Mode {
     Mosaic = 0,
     Picture = 1,
+    Stamps = 2,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StampCorners {
+    Frames = 0,
+    Classic = 256,
+    Centers = 512,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StampRotation {
+    Tilt = 0,
+    Upright = 1024,
+    Full = 2048,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,6 +154,9 @@ pub struct Options {
     pub vary_url: bool,
     pub randomize_seed: bool,
     pub mode: Mode,
+    pub stamp_corners: StampCorners,
+    pub stamp_rotation: StampRotation,
+    pub stamp_center: bool,
     pub contrast: f64,
     pub brightness: f64,
     pub background_rgba: u32,
@@ -165,11 +185,14 @@ impl Default for Options {
                 color: raw.flags & 1 != 0,
                 vary_url: raw.flags & 2 != 0,
                 randomize_seed: raw.flags & 8 != 0,
-                mode: if raw.mode == 0 {
-                    Mode::Mosaic
-                } else {
-                    Mode::Picture
+                mode: match raw.mode {
+                    1 => Mode::Picture,
+                    2 => Mode::Stamps,
+                    _ => Mode::Mosaic,
                 },
+                stamp_corners: StampCorners::Frames,
+                stamp_rotation: StampRotation::Tilt,
+                stamp_center: raw.flags & 4096 == 0,
                 contrast: raw.contrast,
                 brightness: raw.brightness,
                 background_rgba: raw.background_rgba,
@@ -282,10 +305,10 @@ impl GeneratedBatch {
             Ok(Generated {
                 version: raw.version,
                 seed: raw.seed,
-                mode: if raw.mode == 0 {
-                    Mode::Mosaic
-                } else {
-                    Mode::Picture
+                mode: match raw.mode {
+                    1 => Mode::Picture,
+                    2 => Mode::Stamps,
+                    _ => Mode::Mosaic,
                 },
                 image_format: if raw.format == 0 {
                     ImageFormat::Png
@@ -427,6 +450,11 @@ pub fn generate(
             .error_correction
             .map_or(0, |correction| correction as u32);
     request.options.mode = options.mode as c_int;
+    if options.mode == Mode::Stamps {
+        request.options.flags |= options.stamp_corners as u32
+            | options.stamp_rotation as u32
+            | (u32::from(!options.stamp_center) << 12);
+    }
     request.options.contrast = options.contrast;
     request.options.brightness = options.brightness;
     request.options.background_rgba = options.background_rgba;

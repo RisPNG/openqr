@@ -51,7 +51,7 @@ Image resize_image(const Image& image, int width, int height, bool box = false);
 Animation normalize_reference(const Animation& reference);
 PreparedArtwork prepare_reference(const Animation& reference, const Image* background,
                                   std::uint32_t background_rgba, bool color,
-                                  double contrast, double brightness, bool mosaic);
+                                  double contrast, double brightness, bool mosaic, bool preserve_alpha = false);
 Image prepare_background(const Image& image);
 
 }

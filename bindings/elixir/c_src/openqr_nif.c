@@ -113,7 +113,22 @@ static ERL_NIF_TERM generate_native(ErlNifEnv* env, int argc, const ERL_NIF_TERM
     if (enif_get_map_value(env, argv[1], enif_make_atom(env, "mode"), &value)) {
         if (enif_is_identical(value, enif_make_atom(env, "picture"))) request.options.mode = OPENQR_PICTURE;
         else if (enif_is_identical(value, enif_make_atom(env, "mosaic"))) request.options.mode = OPENQR_MOSAIC;
+        else if (enif_is_identical(value, enif_make_atom(env, "stamps"))) request.options.mode = OPENQR_STAMPS;
         else return enif_make_badarg(env);
+    }
+    if (enif_get_map_value(env, argv[1], enif_make_atom(env, "stamp_corners"), &value)) {
+        if (enif_is_identical(value, enif_make_atom(env, "classic"))) request.options.flags |= OPENQR_STAMP_CORNERS_CLASSIC;
+        else if (enif_is_identical(value, enif_make_atom(env, "centers"))) request.options.flags |= OPENQR_STAMP_CORNERS_CENTERS;
+        else if (!enif_is_identical(value, enif_make_atom(env, "frames"))) return enif_make_badarg(env);
+    }
+    if (enif_get_map_value(env, argv[1], enif_make_atom(env, "stamp_rotation"), &value)) {
+        if (enif_is_identical(value, enif_make_atom(env, "upright"))) request.options.flags |= OPENQR_STAMP_ROTATION_UPRIGHT;
+        else if (enif_is_identical(value, enif_make_atom(env, "full"))) request.options.flags |= OPENQR_STAMP_ROTATION_FULL;
+        else if (!enif_is_identical(value, enif_make_atom(env, "tilt"))) return enif_make_badarg(env);
+    }
+    if (enif_get_map_value(env, argv[1], enif_make_atom(env, "stamp_center"), &value)) {
+        if (enif_is_identical(value, enif_make_atom(env, "false"))) request.options.flags |= OPENQR_STAMP_NO_CENTER;
+        else if (!enif_is_identical(value, enif_make_atom(env, "true"))) return enif_make_badarg(env);
     }
     struct { const char* name; char* buffer; const char** field; } styles[] = {
         {"body_shape", body, &request.options.body_shape}, {"eye_frame", frame, &request.options.eye_frame},
@@ -179,7 +194,8 @@ static ERL_NIF_TERM generate_native(ErlNifEnv* env, int argc, const ERL_NIF_TERM
         enif_make_map_put(env, map, enif_make_atom(env, "block_capacities"), capacities, &map);
         enif_make_map_put(env, map, enif_make_atom(env, "error_correction"), correction, &map);
         enif_make_map_put(env, map, enif_make_atom(env, "format"), enif_make_atom(env, entry.format == OPENQR_GIF ? "gif" : "png"), &map);
-        enif_make_map_put(env, map, enif_make_atom(env, "mode"), enif_make_atom(env, entry.mode == OPENQR_PICTURE ? "picture" : "mosaic"), &map);
+        const char* mode = entry.mode == OPENQR_STAMPS ? "stamps" : entry.mode == OPENQR_PICTURE ? "picture" : "mosaic";
+        enif_make_map_put(env, map, enif_make_atom(env, "mode"), enif_make_atom(env, mode), &map);
         enif_make_map_put(env, map, enif_make_atom(env, "artwork_fraction"), entry.artwork_fraction < 0 ? enif_make_atom(env, "nil") : enif_make_double(env, entry.artwork_fraction), &map);
         enif_make_map_put(env, map, enif_make_atom(env, "color_exposure"), enif_make_double(env, entry.color_exposure), &map);
         entries = enif_make_list_cell(env, map, entries);

@@ -1,6 +1,7 @@
 #include "render.hpp"
 
 #include <blend2d/blend2d.h>
+#include <openqr/openqr.h>
 
 #include <algorithm>
 #include <array>
@@ -432,6 +433,228 @@ Image render_picture(const QrCode& qr, const Image& reference, int scale) {
             std::copy_n(base.pixels.begin() + source, 4, result.pixels.begin() + target);
         }
     }
+    return result;
+}
+
+struct StampRenderer::Artwork {
+    int scale;
+    bool centers, frames;
+    BLImage original, single, cluster, frame, marker;
+    double zoom, density, anchor_x, anchor_y, aspect;
+    BLPixelConverter to_rgba;
+};
+
+StampRenderer::StampRenderer(const Image& reference, int scale, std::uint32_t flags)
+    : artwork_(std::make_unique<Artwork>()) {
+    auto& art = *artwork_;
+    art.scale = scale;
+    art.centers = !(flags & OPENQR_STAMP_CORNERS_CLASSIC);
+    art.frames = art.centers && !(flags & OPENQR_STAMP_CORNERS_CENTERS);
+
+    int left = reference.width, top = reference.height, right = 0, bottom = 0;
+    double area = 0, mass_x = 0, mass_y = 0;
+    for (int y = 0; y < reference.height; ++y) {
+        for (int x = 0; x < reference.width; ++x) {
+            const auto alpha = reference.pixels[(y * reference.width + x) * 4 + 3];
+            if (!alpha) continue;
+            area += alpha / 255.;
+            mass_x += (x + .5) * alpha / 255.;
+            mass_y += (y + .5) * alpha / 255.;
+            left = std::min(left, x);
+            top = std::min(top, y);
+            right = std::max(right, x + 1);
+            bottom = std::max(bottom, y + 1);
+        }
+    }
+    if (!area) throw std::invalid_argument("Use a visible reference image for Stamps.");
+    const int width = right - left, height = bottom - top;
+    const int side = std::max(width, height);
+    Image tile{side, side, std::vector<std::uint8_t>(std::size_t(side) * side * 4)};
+    for (int y = 0; y < height; ++y)
+        std::copy_n(reference.pixels.data() + ((top + y) * reference.width + left) * 4, width * 4,
+                    tile.pixels.data() + (((side - height) / 2 + y) * side + (side - width) / 2) * 4);
+    art.anchor_x = (mass_x / area - left + (side - width) / 2) / side;
+    art.anchor_y = (mass_y / area - top + (side - height) / 2) / side;
+    art.density = area / (side * side);
+    art.aspect = double(width) / height;
+
+    BLFormatInfo rgba{};
+    rgba.depth = 32;
+    rgba.flags = BL_FORMAT_FLAG_RGBA;
+    rgba.add_flags(BL_FORMAT_FLAG_LE);
+    rgba.set_sizes(8, 8, 8, 8);
+    rgba.set_shifts(0, 8, 16, 24);
+    BLPixelConverter from_rgba;
+    if (from_rgba.create(bl_format_info[BL_FORMAT_PRGB32], rgba) != BL_SUCCESS ||
+        art.to_rgba.create(rgba, bl_format_info[BL_FORMAT_PRGB32]) != BL_SUCCESS)
+        throw std::runtime_error("Unable to convert stamp colors.");
+
+    BLImageData original;
+    if (art.original.create(reference.width, reference.height, BL_FORMAT_PRGB32) != BL_SUCCESS ||
+        art.original.make_mutable(&original) != BL_SUCCESS) throw std::bad_alloc();
+    from_rgba.convert_rect(original.pixel_data, original.stride, reference.pixels.data(), reference.width * 4,
+                           reference.width, reference.height);
+
+    const bool sparse = art.density < .3;
+    if (sparse || resize_image(tile, 3, 3, true).pixels[4 * 4 + 3] < 140) {
+        const int columns = std::max(sparse ? 5 : 4, static_cast<int>(std::ceil(1.25 * side / width)));
+        const int rows = std::max(sparse ? 5 : 4, static_cast<int>(std::ceil(1.25 * side / height)));
+        const double factor = sparse ? .58 : .4;
+        const double pitch = side * (sparse ? .525 : .36);
+        const BLRectI bounds(left, top, width, height);
+        const double origin_x = mass_x / area - left, origin_y = mass_y / area - top;
+        BLImage group(side, side, BL_FORMAT_PRGB32);
+        BLContext drawing(group);
+        drawing.clear_all();
+        drawing.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
+        for (int row = 0; row < rows; ++row) {
+            for (int column = 0; column < columns; ++column) {
+                const double x = side * .5 + (column - (columns - 1) * .5) * pitch / columns;
+                const double y = side * .5 + (row - (rows - 1) * .5) * pitch / rows;
+                drawing.blit_image(BLRect(x - factor * origin_x, y - factor * origin_y, width * factor, height * factor),
+                                   art.original, bounds);
+            }
+        }
+        drawing.blit_image(BLPoint(side * .5 - origin_x, side * .5 - origin_y), art.original, bounds);
+        BLImageData data;
+        if (drawing.end() != BL_SUCCESS || group.get_data(&data) != BL_SUCCESS)
+            throw std::runtime_error("Unable to arrange the stamp images.");
+        art.to_rgba.convert_rect(tile.pixels.data(), side * 4, data.pixel_data, data.stride, side, side);
+        art.anchor_x = art.anchor_y = .5;
+        art.density = .6;
+        art.aspect = 1.;
+    }
+    art.zoom = std::clamp(std::sqrt(.8 / art.density), 1., 1.32);
+
+    const std::array layers{
+        std::tuple{&art.single, scale, 0, 120},
+        std::tuple{&art.cluster, scale * 2, 0, 120},
+        std::tuple{&art.frame, scale, 0, 84},
+        std::tuple{&art.marker, scale * 3, 48, 68}
+    };
+    for (const auto& [layer, side, low, high] : layers) {
+        auto image = resize_image(tile, side, side);
+        const int knee = (high - low) * 2 / 3;
+        for (std::size_t i = 0; i < image.pixels.size(); i += 4) {
+            auto* rgb = image.pixels.data() + i;
+            const int light = (77 * rgb[0] + 150 * rgb[1] + 29 * rgb[2]) / 256;
+            const int luma = low + std::min(light, knee) + std::max(0, light - knee) * (high - low - knee) / (255 - knee);
+            if (luma == light) continue;
+            const int range = light - std::min({rgb[0], rgb[1], rgb[2]});
+            for (int c = 0; c < 3; ++c)
+                rgb[c] = static_cast<std::uint8_t>(std::clamp(luma + (rgb[c] - light) * luma / std::max(luma, range), 0, 255));
+        }
+        BLImageData data;
+        if (layer->create(side, side, BL_FORMAT_PRGB32) != BL_SUCCESS || layer->make_mutable(&data) != BL_SUCCESS)
+            throw std::bad_alloc();
+        from_rgba.convert_rect(data.pixel_data, data.stride, image.pixels.data(), side * 4, side, side);
+    }
+}
+
+StampRenderer::~StampRenderer() = default;
+
+Image StampRenderer::render(const QrCode& qr, const StampDesign& design) const {
+    const auto& art = *artwork_;
+    const int size = qr.size;
+    const int side = (size + 8) * art.scale;
+    const BLRgba32 paper{0xffffffffu}, ink{0xff161616u};
+    BLImage raster;
+    if (raster.create(side, side, BL_FORMAT_PRGB32) != BL_SUCCESS) throw std::bad_alloc();
+    BLContext drawing(raster);
+    drawing.fill_all(paper);
+    drawing.scale(art.scale);
+    drawing.translate(4., 4.);
+    drawing.clip_to_rect(0, 0, size, size);
+    drawing.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
+    BLImageData cluster;
+    art.cluster.get_data(&cluster);
+    for (const auto& stamp : design.body) {
+        int units = stamp.side;
+        if (units == 2 && art.density < 1.) {
+            const double radius = (4. / 3.) * art.scale / (stamp.width * art.zoom);
+            const double dx = std::cos(stamp.angle) * radius;
+            const double dy = std::sin(stamp.angle) * radius;
+            for (int i : {-1, 1}) {
+                for (int j : {-1, 1}) {
+                    const int x = static_cast<int>(std::floor(art.anchor_x * cluster.size.w + dx * i + dy * j));
+                    const int y = static_cast<int>(std::floor(art.anchor_y * cluster.size.h + dx * j - dy * i));
+                    if (x < 0 || y < 0 || x >= cluster.size.w || y >= cluster.size.h ||
+                        static_cast<const std::uint8_t*>(cluster.pixel_data)[y * cluster.stride + x * 4 + 3] < 220)
+                        units = 1;
+                }
+            }
+        }
+        const double width = stamp.width * art.zoom * units / stamp.side;
+        for (int dy = 0; dy < stamp.side; dy += units) {
+            for (int dx = 0; dx < stamp.side; dx += units) {
+                drawing.save();
+                drawing.translate(stamp.column + dx + units * .5, stamp.row + dy + units * .5);
+                drawing.rotate(stamp.angle);
+                drawing.blit_image(BLRect(-width * art.anchor_x, -width * art.anchor_y, width, width),
+                                   units == 1 ? art.single : art.cluster);
+                drawing.restore();
+            }
+        }
+    }
+    if (design.center_side) {
+        const double width = design.center_side - .8;
+        const double left = (size - width) * .5;
+        const double top = design.center_row + .5 - width * .5;
+        drawing.blit_image(BLRect(left, top, width, width), art.original);
+    }
+    const double inset_x = .5 - art.zoom * art.anchor_x;
+    const double inset_y = .5 - art.zoom * art.anchor_y;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const int index = y * size + x;
+            const auto role = qr.roles[index];
+            if (role == ModuleRole::data || role == ModuleRole::remainder) continue;
+            if (role != ModuleRole::finder && role != ModuleRole::alignment) {
+                drawing.fill_rect(x, y, 1., 1., paper);
+                if (qr.matrix[index])
+                    drawing.blit_image(BLRect(x + inset_x, y + inset_y, art.zoom, art.zoom), art.frame);
+                continue;
+            }
+            if ((x && qr.roles[index - 1] == role) || (y && qr.roles[index - size] == role)) continue;
+            const int n = role == ModuleRole::finder ? 7 : 5;
+            drawing.fill_rect(x, y, n, n, paper);
+            if (art.frames) {
+                const int count = static_cast<int>(std::ceil((n - 1) / std::clamp(art.density, .35, 1.)));
+                drawing.save();
+                drawing.translate(x + n * .5, y + n * .5);
+                for (int edge = 0; edge < 4; ++edge) {
+                    for (int i = 0; i < count; ++i) {
+                        const double dx = double(i) * (n - 1) / count;
+                        drawing.blit_image(BLRect(dx - n * .5 + inset_x, -n * .5 + inset_y, art.zoom, art.zoom), art.frame);
+                    }
+                    drawing.rotate(std::numbers::pi * .5);
+                }
+                drawing.restore();
+            } else drawing.fill_round_rect(x, y, n, n, .65, .65, ink);
+            drawing.fill_round_rect(x + 1, y + 1, n - 2, n - 2, .28, .28, paper);
+            if (art.centers) {
+                const bool repeat = n == 7 && (art.density < .42 || art.aspect < .72 || art.aspect > 1.4);
+                const int radius = repeat ? 1 : 0;
+                const double zoom = n == 7 && art.density < .68 ? std::min(1.4, 1. / std::sqrt(art.density)) : art.zoom;
+                const double width = repeat ? 2.35 : (n - 4) * zoom;
+                drawing.save();
+                drawing.clip_to_rect(x + 2, y + 2, n - 4, n - 4);
+                for (int row = -radius; row <= radius; ++row) {
+                    for (int column = -radius; column <= radius; ++column) {
+                        const double cx = x + n * .5 + column * .92;
+                        const double cy = y + n * .5 + row * .92;
+                        drawing.blit_image(BLRect(cx - width * art.anchor_x, cy - width * art.anchor_y, width, width), art.marker);
+                    }
+                }
+                drawing.restore();
+            } else drawing.fill_round_rect(x + 2, y + 2, n - 4, n - 4, .19, .19, ink);
+        }
+    }
+    BLImageData data;
+    if (drawing.end() != BL_SUCCESS || raster.get_data(&data) != BL_SUCCESS)
+        throw std::runtime_error("Unable to render QR stamps.");
+    Image result{side, side, std::vector<std::uint8_t>(std::size_t(side) * side * 4)};
+    art.to_rgba.convert_rect(result.pixels.data(), side * 4, data.pixel_data, data.stride, side, side);
     return result;
 }
 

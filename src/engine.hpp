@@ -37,6 +37,6 @@ struct Batch {
 };
 
 Batch generate(const openqr_request& request);
-bool verify_frames(const Animation& animation, std::span<const std::uint8_t> payload);
+bool verify_frames(const Animation& animation, std::span<const std::uint8_t> payload, bool require_local = false);
 
 }

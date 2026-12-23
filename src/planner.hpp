@@ -50,10 +50,24 @@ struct MosaicDesign {
     double score = 0;
 };
 
+struct StampDesign {
+    struct Stamp {
+        int column, row, side;
+        double width, angle;
+    };
+
+    std::vector<Stamp> body;
+    int center_row = 0;
+    int center_side = 0;
+    std::vector<int> block_errors;
+};
+
 QrCode encode_qr(std::span<const std::uint8_t> payload, int version, char error_correction, int mask = -1);
 MosaicReference prepare_mosaic_reference(const PreparedArtwork& artwork, int size);
 std::vector<MosaicDesign> design_mosaics(const QrCode& qr, const MosaicReference* reference,
                                        std::uint32_t seed, int recovery_margin,
                                        bool color, double edit_fraction);
+StampDesign design_stamps(const QrCode& qr, std::uint32_t seed, int recovery_margin,
+                          double max_angle, double center_fraction);
 
 }

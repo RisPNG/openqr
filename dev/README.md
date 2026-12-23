@@ -81,6 +81,20 @@ with open("qr.png", "wb") as output:
 File.write!("qr.png", hd(batch.results).image)
 ```
 
+### Stamps
+
+The Stamps mode repeats a still image across the dark modules of a QR code. It keeps the uploaded background and any transparency. The engine uses larger copies where one image covers several adjacent dark modules. For narrow or hollow shapes, it overlaps copies of the same image to keep the code readable. It adjusts the brightness of the small copies and leaves the large centre image at the requested brightness. The seed controls the arrangement, sizes and angles.
+
+```sh
+openqr --payload "https://example.com" --mode stamps --reference logo.png --version 5 --seed 42 --output out
+```
+
+`--stamp-corners` accepts `classic`, `centers` or `frames`. The default, `frames`, uses only copies of the image for the centres and borders of the three large finder patterns and the smaller alignment patterns. Choose `centers` to keep solid borders or `classic` for solid borders and centres. `--stamp-rotation` accepts `upright`, `tilt` (the default) or `full`. Use `--no-stamp-center` to omit the large copy in the middle.
+
+Select `OPENQR_STAMPS` in C. The default flags enable the centre image. Use `OPENQR_STAMP_NO_CENTER` to turn it off. The Python options are `mode="stamps"`, `stamp_corners="frames"`, `stamp_rotation="tilt"` and `stamp_center=True`. Elixir uses atoms for the mode and style choices. For example, `OpenQR.Engine.generate("QR", mode: :stamps, reference: File.read!("logo.png"), stamp_rotation: :full)` returns a batch of PNGs.
+
+The engine keeps the large image horizontally centred and moves it vertically to fit between alignment patterns. It can reduce or omit the image to preserve the recovery reserve of each block. `artwork_fraction` gives the width reserved for the centre image as a fraction of the code width, excluding the quiet zone. `block_errors` and `changed_codewords` count every codeword that touches that area, even when some of its modules keep their original colour. A stamped layout must decode with local thresholding before the engine writes and verifies the PNG.
+
 ## Public contract
 
 Initialise requests and options with their API functions. `version = 0` searches all 40 versions and returns successful entries with reasons for skipped versions. Payloads are pointer-length byte spans, so embedded NUL bytes and leading or trailing whitespace are preserved. Style IDs are discoverable through the API. Seed zero is valid when `OPENQR_SEED_SET` is present.

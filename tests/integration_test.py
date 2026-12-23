@@ -328,6 +328,132 @@ def test_ink_in_a_near_red_region_stays_light_even_when_those_are_the_only_two_c
         assert target.convert("RGB").getcolors() == [(target.width * target.height, (255, 255, 255))]
 
 
+def test_stamp_versions_preserve_payload_quiet_zone_and_recovery_reserve(engine, reference_png):
+    payload = b"QR"
+    batch = engine.generate(payload, reference_png, mode="stamps", seed=42, scale=3)
+    assert {entry.version for entry in batch.results} == set(range(1, 41))
+    for entry in batch.results:
+        assert entry.mode == "stamps"
+        assert entry.verified_frames == entry.total_frames == 1
+        assert entry.image_format == "PNG" and entry.svg is None
+        assert entry.payload == payload
+        decode_frames(entry.image, payload)
+        assert sum(entry.block_errors) == entry.changed_codewords
+        assert all(used <= capacity - 2 for used, capacity in zip(entry.block_errors, entry.block_capacities, strict=True))
+        with Image.open(io.BytesIO(entry.image)) as image:
+            rgb = np.asarray(image.convert("RGB"))
+            assert np.all(rgb[:12] == 255) and np.all(rgb[-12:] == 255)
+            assert np.all(rgb[:, :12] == 255) and np.all(rgb[:, -12:] == 255)
+
+
+def test_stamp_layout_replays_and_each_design_control_changes_the_intended_region(engine):
+    source = (Path(__file__).parent / "fixtures" / "shopify.png").read_bytes()
+    payload = b"  Stamps\0\n"
+    options = dict(mode="stamps", version=4, seed=0, scale=12)
+    batch = engine.generate(payload, source, **options)
+    original, = batch.results
+    assert original.changed_codewords > 0 and original.artwork_fraction > 0
+    assert engine.generate(payload, batch.reference_input, **options).results == batch.results
+    results = {}
+    rotations = {original.image}
+    for change in ({"stamp_corners": "classic"}, {"stamp_corners": "centers"}, {"stamp_rotation": "upright"},
+                   {"stamp_rotation": "full"}, {"stamp_center": False}, {"randomize_seed": True}):
+        entry, = engine.generate(payload, source, **options, **change).results
+        assert entry.image != original.image
+        decode_frames(entry.image, payload)
+        if "randomize_seed" in change:
+            assert entry.seed != original.seed
+        if "stamp_center" in change:
+            assert entry.changed_codewords == 0 and entry.artwork_fraction == 0
+        if "stamp_rotation" in change:
+            rotations.add(entry.image)
+        if "stamp_corners" in change:
+            with Image.open(io.BytesIO(entry.image)) as image:
+                results[change["stamp_corners"]] = np.asarray(image.convert("RGB"))
+    with Image.open(io.BytesIO(original.image)) as image:
+        frames = np.asarray(image.convert("RGB"))
+    classic, centers = results["classic"], results["centers"]
+    unit = options["scale"]
+    origin = 4 * unit
+    finder_center = slice(origin + 2 * unit, origin + 5 * unit)
+    finder_edge = (slice(origin, origin + unit), slice(origin, origin + 7 * unit))
+    alignment = frames.shape[0] - origin - 9 * unit
+    alignment_edge = (slice(alignment, alignment + unit), slice(alignment, alignment + 5 * unit))
+    assert not np.array_equal(centers[finder_center, finder_center], classic[finder_center, finder_center])
+    assert np.array_equal(centers[finder_edge], classic[finder_edge])
+    assert not np.array_equal(frames[finder_edge], centers[finder_edge])
+    assert not np.array_equal(frames[alignment_edge], centers[alignment_edge])
+    assert len(rotations) == 3
+
+
+@pytest.mark.parametrize("alpha", [0, 255])
+def test_center_stamp_keeps_the_uploaded_background_and_transparency(engine, alpha):
+    source = Image.new("RGBA", (120, 120), (241, 205, 151, alpha))
+    ImageDraw.Draw(source).ellipse((44, 44, 76, 76), fill=(16, 77, 183, 255))
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    entry, = engine.generate("Keep the background", encoded.getvalue(), mode="stamps", version=5, seed=42, scale=18).results
+    with Image.open(io.BytesIO(entry.image)) as image:
+        center = image.width // 2
+        offset = round(entry.artwork_fraction * (image.width - 8 * 18) * .3)
+        assert image.getpixel((center, center))[:3] == (16, 77, 183)
+        assert image.getpixel((center + offset, center))[:3] == ((241, 205, 151) if alpha else (255, 255, 255))
+    decode_frames(entry.image, entry.payload)
+
+
+def test_stamped_modules_and_eyes_use_only_the_uploaded_ink(engine):
+    source = Image.new("RGBA", (128, 128))
+    ImageDraw.Draw(source).ellipse((14, 14, 113, 113), fill=(0, 78, 162, 255))
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    entry, = engine.generate("QR", encoded.getvalue(), mode="stamps", version=4, seed=42, scale=18, stamp_center=False).results
+    decode_frames(entry.image, entry.payload)
+    with Image.open(io.BytesIO(entry.image)) as image:
+        rgb = np.asarray(image.convert("RGB"))
+        ink = rgb[rgb.min(axis=2) < 200]
+        assert np.all(ink[:, 2] > ink[:, 0])
+        center = rgb[6 * 18:9 * 18, 6 * 18:9 * 18]
+        assert np.any(np.all(center == 255, axis=2))
+        assert center[27, 27, 0] < 100
+
+
+@pytest.mark.parametrize("scale", [3, 18])
+def test_hollow_stamps_scan_without_filling_the_uploaded_logo(engine, scale):
+    source = Image.new("RGBA", (160, 160))
+    ImageDraw.Draw(source).ellipse((0, 0, 159, 159), outline=(0, 105, 36, 255), width=26)
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    entry, = engine.generate("QR", encoded.getvalue(), mode="stamps", version=4, seed=42, scale=scale, stamp_rotation="full").results
+    decode_frames(entry.image, entry.payload)
+    assert entry.artwork_fraction > 0
+    with Image.open(io.BytesIO(entry.image)) as image:
+        assert image.getpixel((image.width // 2, image.height // 2))[:3] == (255, 255, 255)
+        rgb = np.asarray(image.convert("RGB"))
+        ink = rgb[rgb.min(axis=2) < 200]
+        assert np.all(ink[:, 1] > ink[:, 0])
+
+
+def test_upright_stamps_with_a_light_background_decode_with_local_thresholds(engine):
+    source = (Path(__file__).parent / "fixtures" / "playstation.jpg").read_bytes()
+    payload = b"https://openqr.my/hello"
+    entry, = engine.generate(payload, source, mode="stamps", version=3, seed=2577603051, scale=12, stamp_rotation="upright").results
+    with Image.open(io.BytesIO(entry.image)) as image:
+        codes = zxingcpp.read_barcodes(image.convert("RGB"), formats=zxingcpp.BarcodeFormat.QRCode)
+        assert any(code.bytes == payload for code in codes)
+
+
+def test_stamps_require_still_artwork(engine):
+    with pytest.raises(OpenQRError, match="reference image"):
+        engine.generate("QR", mode="stamps")
+    transparent = io.BytesIO()
+    Image.new("RGBA", (32, 32)).save(transparent, format="PNG")
+    with pytest.raises(OpenQRError, match="visible"):
+        engine.generate("QR", transparent.getvalue(), mode="stamps")
+    animated = (Path(__file__).parent / "fixtures" / "composition.gif").read_bytes()
+    with pytest.raises(OpenQRError, match="picture mode"):
+        engine.generate("QR", animated, mode="stamps")
+
+
 @pytest.mark.parametrize("image_format", ["PNG", "JPEG", "WEBP"])
 def test_still_picture_mode_decodes_common_input_formats(engine, reference_png, image_format):
     output = io.BytesIO()

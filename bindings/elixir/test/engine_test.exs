@@ -1,6 +1,30 @@
 defmodule OpenQR.EngineTest do
   use ExUnit.Case, async: true
 
+  @reference Base.decode64!(
+               "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAFCAYAAABmWJ3mAAAAHklEQVR4nGMUMYr6zwAFb84tY4SxmWAMdIBTgnQAAM/bBAZ/BQtiAAAAAElFTkSuQmCC"
+             )
+
+  test "renders and verifies a still reference as stamps" do
+    options = [mode: :stamps, reference: @reference, version: 5, seed: 0]
+    assert {:ok, %{results: [entry]}} = OpenQR.Engine.generate("Stamps", options)
+    assert entry.mode == :stamps
+    assert entry.format == :png
+    assert entry.artwork_fraction > 0
+    assert {:ok, %{verified: true}} = OpenQR.Engine.inspect_image(entry.image, "Stamps")
+
+    assert {:ok, %{results: [plain]}} =
+             OpenQR.Engine.generate(
+               "Stamps",
+               options ++ [stamp_center: false, stamp_corners: :classic, stamp_rotation: :upright]
+             )
+
+    assert plain.changed_codewords == 0
+    assert plain.image != entry.image
+    assert {:ok, %{verified: true}} = OpenQR.Engine.inspect_image(plain.image, "Stamps")
+    assert {:error, _} = OpenQR.Engine.generate("Stamps", mode: :stamps)
+  end
+
   test "generates literal payload bytes through the native engine" do
     payload = "  OpenQR\0\n"
 
@@ -15,14 +39,9 @@ defmodule OpenQR.EngineTest do
   end
 
   test "passes artwork and returns correction-budget metadata" do
-    reference =
-      Base.decode64!(
-        "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAFCAYAAABmWJ3mAAAAHklEQVR4nGMUMYr6zwAFb84tY4SxmWAMdIBTgnQAAM/bBAZ/BQtiAAAAAElFTkSuQmCC"
-      )
-
     assert {:ok, %{results: [entry], reference_input: reusable}} =
              OpenQR.Engine.generate("https://example.com",
-               reference: reference,
+               reference: @reference,
                version: 8,
                seed: 42,
                color: false

@@ -47,6 +47,29 @@ func TestLiteralPayloadAndOwnedOutput(t *testing.T) {
 	}
 }
 
+func TestStamps(t *testing.T) {
+	options := DefaultOptions()
+	options.Version = 4
+	options.Scale = 6
+	payload := []byte("Stamps")
+	source, err := Generate(payload, nil, nil, &options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options.Mode = Stamps
+	options.StampCorners = "centers"
+	options.StampRotation = "full"
+	options.StampCenter = false
+	batch, err := Generate(payload, source.Results[0].Image, nil, &options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := batch.Results[0]
+	if result.Mode != Stamps || result.VerifiedFrames != 1 || result.ChangedCodewords != 0 || !bytes.Equal(result.Payload, payload) {
+		t.Fatal("unexpected stamped QR result")
+	}
+}
+
 func TestSuppliedEmptyReferenceIsDistinct(t *testing.T) {
 	options := DefaultOptions()
 	options.Version = 3

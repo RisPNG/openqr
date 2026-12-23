@@ -15,6 +15,16 @@ public final class Smoke {
         var entry = batch.results().getFirst();
         if (batch.results().size() != 1 || batch.seed() != 0xffffffffL || !Arrays.equals(payload, entry.payload()) || entry.verifiedFrames() != 1 || entry.totalFrames() != 1 || entry.version() != 3 || entry.image().length < 8 || !Arrays.equals(Arrays.copyOf(entry.image(), 8), new byte[] {(byte)137, 80, 78, 71, 13, 10, 26, 10}))
             throw new AssertionError("The Java/native result does not match the request.");
+        var design = new OpenQR.Options();
+        design.stamps = true;
+        design.version = 4;
+        design.scale = 6;
+        design.stampCorners = "centers";
+        design.stampRotation = "full";
+        design.stampCenter = false;
+        var stamps = engine.generate(payload, entry.image(), design).results().getFirst();
+        if (stamps.picture() || stamps.svg() != null || stamps.verifiedFrames() != 1 || stamps.artworkFraction() != 0 || !Arrays.equals(payload, stamps.payload()))
+            throw new AssertionError("Unexpected stamped QR result.");
         for (int category = 0; category < 3; ++category) {
             var styles = engine.styles(category);
             if (styles.isEmpty()) throw new AssertionError("Missing native style catalog.");

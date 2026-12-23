@@ -18,6 +18,7 @@ type Mode int
 const (
 	Mosaic Mode = iota
 	Picture
+	Stamps
 )
 
 type ImageFormat int
@@ -45,6 +46,9 @@ type Options struct {
 	VaryURL         bool
 	RandomizeSeed   bool
 	Mode            Mode
+	StampCorners    string
+	StampRotation   string
+	StampCenter     bool
 	Contrast        float64
 	Brightness      float64
 	BackgroundRGBA  uint32
@@ -111,6 +115,7 @@ func DefaultOptions() Options {
 		Version: uint32(native.version), Scale: uint32(native.scale), RecoveryMargin: uint32(native.recovery_margin),
 		Color: native.flags&C.OPENQR_COLOR != 0, VaryURL: native.flags&C.OPENQR_VARY_URL != 0,
 		RandomizeSeed: native.flags&C.OPENQR_RANDOMIZE_SEED != 0, Mode: Mode(native.mode),
+		StampCorners: "frames", StampRotation: "tilt", StampCenter: native.flags&C.OPENQR_STAMP_NO_CENTER == 0,
 		Contrast: float64(native.contrast), Brightness: float64(native.brightness), BackgroundRGBA: uint32(native.background_rgba),
 		BodyShape: C.GoString(native.body_shape), EyeFrame: C.GoString(native.eye_frame), EyeBall: C.GoString(native.eye_ball),
 	}
@@ -189,6 +194,29 @@ func Generate(payload, reference, background []byte, options *Options) (Generate
 			return GeneratedBatch{}, &Error{Status: int(C.OPENQR_INVALID_ARGUMENT), Message: "Error correction must be L, M, Q, H, or zero for automatic selection."}
 		}
 		request.options.mode = C.openqr_mode(options.Mode)
+		if options.Mode == Stamps {
+			switch options.StampCorners {
+			case "frames":
+			case "classic":
+				request.options.flags |= C.OPENQR_STAMP_CORNERS_CLASSIC
+			case "centers":
+				request.options.flags |= C.OPENQR_STAMP_CORNERS_CENTERS
+			default:
+				return GeneratedBatch{}, &Error{Status: int(C.OPENQR_INVALID_ARGUMENT), Message: "Choose classic, centers, or frames for stamp corners."}
+			}
+			switch options.StampRotation {
+			case "tilt":
+			case "upright":
+				request.options.flags |= C.OPENQR_STAMP_ROTATION_UPRIGHT
+			case "full":
+				request.options.flags |= C.OPENQR_STAMP_ROTATION_FULL
+			default:
+				return GeneratedBatch{}, &Error{Status: int(C.OPENQR_INVALID_ARGUMENT), Message: "Choose upright, tilt, or full for stamp rotation."}
+			}
+			if !options.StampCenter {
+				request.options.flags |= C.OPENQR_STAMP_NO_CENTER
+			}
+		}
 		request.options.contrast = C.double(options.Contrast)
 		request.options.brightness = C.double(options.Brightness)
 		request.options.background_rgba = C.uint32_t(options.BackgroundRGBA)

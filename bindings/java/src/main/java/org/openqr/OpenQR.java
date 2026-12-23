@@ -45,6 +45,10 @@ public final class OpenQR {
         public boolean varyUrl = false;
         public boolean randomizeSeed = false;
         public boolean picture = false;
+        public boolean stamps = false;
+        public String stampCorners = "frames";
+        public String stampRotation = "tilt";
+        public boolean stampCenter = true;
         public double contrast = 1;
         public double brightness = 1;
         public int backgroundRgba = 0;
@@ -183,12 +187,28 @@ public final class OpenQR {
                 case 'H' -> 128;
                 default -> throw new IllegalArgumentException("Error correction must be L, M, Q, H, or null for automatic selection.");
             };
+            if (options.stamps && options.picture) throw new IllegalArgumentException("Choose one QR mode.");
+            if (options.stamps) {
+                flags |= switch (options.stampCorners) {
+                    case "frames" -> 0;
+                    case "classic" -> 256;
+                    case "centers" -> 512;
+                    default -> throw new IllegalArgumentException("Choose classic, centers, or frames for stamp corners.");
+                };
+                flags |= switch (options.stampRotation) {
+                    case "tilt" -> 0;
+                    case "upright" -> 1024;
+                    case "full" -> 2048;
+                    default -> throw new IllegalArgumentException("Choose upright, tilt, or full for stamp rotation.");
+                };
+                if (!options.stampCenter) flags |= 4096;
+            }
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("version")), options.version);
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("scale")), options.scale);
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("recovery_margin")), options.recoveryMargin);
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("seed")), options.seed == null ? 0 : options.seed.intValue());
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("flags")), flags);
-            nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("mode")), options.picture ? 1 : 0);
+            nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("mode")), options.stamps ? 2 : options.picture ? 1 : 0);
             nativeOptions.set(JAVA_DOUBLE, OPTIONS.byteOffset(groupElement("contrast")), options.contrast);
             nativeOptions.set(JAVA_DOUBLE, OPTIONS.byteOffset(groupElement("brightness")), options.brightness);
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("background_rgba")), options.backgroundRgba);
