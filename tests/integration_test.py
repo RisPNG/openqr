@@ -673,6 +673,15 @@ def test_picture_uses_beaded_frames_and_linked_dots_by_default(engine, reference
                 engine.generate(payload, reference_png, **options, **{field: invalid})
 
 
+@pytest.mark.parametrize("scale", [3, 12])
+def test_beaded_picture_eyes_scan_with_a_dense_version_three_url(engine, scale):
+    source = (Path(__file__).parent / "fixtures" / "playstation.jpg").read_bytes()
+    payload = b"https://www.example.com/watch?v=Km75CPnnrQn"
+    entry, = engine.generate(payload, source, mode="picture", version=3, scale=scale, seed=42).results
+    decode_frames(entry.image, payload)
+    decode_frames(entry.preview, payload)
+
+
 @pytest.mark.parametrize("version,scale", [(1, 12), (3, 12), (9, 3), (40, 3)])
 def test_picture_without_artwork_keeps_vector_eyes_and_verified_previews(engine, version, scale):
     payload = b"QR"

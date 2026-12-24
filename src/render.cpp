@@ -51,7 +51,7 @@ constexpr Style balls[] = {
     {"soft-star", "Soft star"}, {"cross", "Cross"}
 };
 
-constexpr double picture_eye_stroke = .14;
+constexpr double picture_eye_stroke = .15;
 
 struct Part {
     enum class Kind { rectangle, ellipse, polygon } kind;
