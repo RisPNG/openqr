@@ -61,7 +61,7 @@ int main(void) {
     openqr_entry stamped_entry;
     CHECK(openqr_result_entry(stamped, 0, &stamped_entry) == OPENQR_OK);
     CHECK(stamped_entry.mode == OPENQR_STAMPS && stamped_entry.format == OPENQR_PNG && !stamped_entry.svg.size);
-    CHECK(stamped_entry.changed_codewords == 0 && stamped_entry.verified_frames == 1);
+    CHECK(stamped_entry.artwork_fraction == 0 && stamped_entry.target_preview.size && stamped_entry.verified_frames == 1);
     CHECK(stamped_entry.payload.size == sizeof(different_payload) && !memcmp(stamped_entry.payload.data, different_payload, sizeof(different_payload)));
     openqr_result_destroy(stamped);
     stamped = NULL;

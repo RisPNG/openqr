@@ -73,7 +73,7 @@ def test_cli_renders_stamps_with_the_selected_options(cli, tmp_path):
                               "--stamp-rotation", "full", "--no-stamp-center"], capture_output=True, encoding="utf-8")
     assert process.returncode == 0, process.stderr
     entry, = json.loads(process.stdout)["results"]
-    assert entry["changed_codewords"] == 0
+    assert entry["changed_codewords"] > 0
     assert entry["artwork_fraction"] == 0
     with Image.open(tmp_path / entry["file"]) as image:
         assert any(code.bytes == b"Stamps" for code in zxingcpp.read_barcodes(image.convert("RGB")))

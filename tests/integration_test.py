@@ -334,10 +334,12 @@ def test_stamp_versions_preserve_payload_quiet_zone_and_recovery_reserve(engine,
     assert {entry.version for entry in batch.results} == set(range(1, 41))
     for entry in batch.results:
         assert entry.mode == "stamps"
+        assert entry.artwork_fraction > 0
         assert entry.verified_frames == entry.total_frames == 1
         assert entry.image_format == "PNG" and entry.svg is None
         assert entry.payload == payload
         decode_frames(entry.image, payload)
+        decode_frames(entry.preview, payload)
         assert sum(entry.block_errors) == entry.changed_codewords
         assert all(used <= capacity - 2 for used, capacity in zip(entry.block_errors, entry.block_capacities, strict=True))
         with Image.open(io.BytesIO(entry.image)) as image:
@@ -364,7 +366,8 @@ def test_stamp_layout_replays_and_each_design_control_changes_the_intended_regio
         if "randomize_seed" in change:
             assert entry.seed != original.seed
         if "stamp_center" in change:
-            assert entry.changed_codewords == 0 and entry.artwork_fraction == 0
+            assert entry.changed_codewords > 0 and entry.artwork_fraction == 0
+            assert entry.target_preview == engine.generate(payload, source, version=4, seed=0).results[0].target_preview
         if "stamp_rotation" in change:
             rotations.add(entry.image)
         if "stamp_corners" in change:
@@ -397,8 +400,134 @@ def test_center_stamp_keeps_the_uploaded_background_and_transparency(engine, alp
         center = image.width // 2
         offset = round(entry.artwork_fraction * (image.width - 8 * 18) * .3)
         assert image.getpixel((center, center))[:3] == (16, 77, 183)
-        assert image.getpixel((center + offset, center))[:3] == ((241, 205, 151) if alpha else (255, 255, 255))
+        assert image.getpixel((center + offset, center))[:3] == ((241, 205, 151) if alpha else (16, 77, 183))
     decode_frames(entry.image, entry.payload)
+
+
+@pytest.mark.parametrize("landscape", [False, True])
+def test_center_stamp_fits_the_visible_outline_across_an_alignment_pattern(engine, landscape):
+    source = Image.new("RGBA", (512, 512))
+    draw = ImageDraw.Draw(source)
+    color = (245, 169, 56)
+    draw.rectangle((176, 18, 215, 127), fill=color)
+    draw.rectangle((96, 128, 295, 417), fill=color)
+    if landscape:
+        source = source.transpose(Image.Transpose.ROTATE_90)
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    unit = 12
+    entry, = engine.generate("https://www.example.com/portrait", encoded.getvalue(), mode="stamps",
+                             version=9, seed=42, scale=unit).results
+    decode_frames(entry.image, entry.payload)
+    with Image.open(io.BytesIO(entry.image)) as image:
+        rgb = np.asarray(image.convert("RGB"))
+        if landscape:
+            rgb = np.rot90(rgb, -1)
+        y, x = np.where(np.all(rgb == color, axis=2))
+        left, top = x.min(), y.min()
+        width, height = x.max() - left + 1, y.max() - top + 1
+        assert abs(2 * left + width - image.width) <= 2
+        assert abs(2 * top + height - image.height) <= 2
+        assert abs(height - 2 * width) <= 3
+        assert abs(height - entry.artwork_fraction * (image.height - 8 * unit)) <= 3
+        assert height > (image.height - 8 * unit) * .4
+        shoulders = rgb[top:top + height // 4, left:left + width]
+        assert np.any(shoulders[:, :width // 3] < 120)
+        assert np.any(shoulders[:, -width // 3:] < 120)
+
+
+@pytest.mark.parametrize("size", [(240, 75), (75, 240)])
+def test_long_stamps_keep_their_proportions_and_scannable_corners(engine, size):
+    color = (35, 145, 205)
+    source = Image.new("RGB", size, color)
+    ImageDraw.Draw(source).ellipse((0, 0, 74, 74), fill=(254, 183, 25))
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    for centered in (True, False):
+        entry, = engine.generate("https://openqr.my/hello", encoded.getvalue(), mode="stamps", version=4, scale=18,
+                                 seed=42, stamp_rotation="full", stamp_center=centered).results
+        decode_frames(entry.image, entry.payload)
+        decode_frames(entry.preview, entry.payload)
+        if centered:
+            with Image.open(io.BytesIO(entry.image)) as image:
+                rgb = np.asarray(image.convert("RGB"))
+                y, x = np.where(np.all(rgb == color, axis=2))
+                width, height = x.max() - x.min() + 1, y.max() - y.min() + 1
+                assert width / height == pytest.approx(size[0] / size[1], rel=.04)
+
+
+def test_required_center_never_falls_back_to_a_plain_layout(engine, reference_png):
+    options = dict(mode="stamps", version=1, seed=42, error_correction="L", recovery_margin=2)
+    with pytest.raises(OpenQRError, match="center"):
+        engine.generate("QR", reference_png, **options)
+    entry, = engine.generate("QR", reference_png, **options, stamp_center=False).results
+    decode_frames(entry.image, entry.payload)
+
+
+@pytest.mark.parametrize("centered", [True, False])
+def test_stamp_seed_replays_the_verified_layout_after_retries(engine, centered):
+    portrait = Image.new("RGB", (301, 511), "black")
+    drawing = ImageDraw.Draw(portrait)
+    drawing.ellipse((70, 30, 227, 211), fill=(252, 202, 182))
+    drawing.polygon([(80, 230), (215, 230), (286, 499), (10, 499)], fill=(20, 15, 17))
+    encoded = io.BytesIO()
+    portrait.save(encoded, format="PNG")
+    payload = "https://openqr.my/hello"
+    options = dict(mode="stamps", version=7, scale=12, stamp_center=centered)
+    batch = engine.generate(payload, encoded.getvalue(), seed=42, **options)
+    entry, = batch.results
+    replay, = engine.generate(payload, batch.reference_input, seed=entry.seed, **options).results
+    assert replay.image == entry.image and replay.preview == entry.preview
+    decode_frames(entry.preview, entry.payload)
+
+
+def test_rotated_stamp_preview_keeps_the_payload(engine):
+    source = (Path(__file__).parent / "fixtures" / "lego.ico").read_bytes()
+    entry, = engine.generate("https://openqr.my/hello", source, mode="stamps", stamp_rotation="full",
+                             version=7, scale=12, seed=14301676).results
+    decode_frames(entry.image, entry.payload)
+    decode_frames(entry.preview, entry.payload)
+
+
+def test_small_stamp_uses_the_visible_pixels_of_a_padded_icon(engine):
+    icon = Image.new("RGBA", (6, 5))
+    color = (20, 50, 90)
+    ImageDraw.Draw(icon).rectangle((0, 0, 2, 2), fill=color)
+    encoded = io.BytesIO()
+    icon.save(encoded, format="PNG")
+    options = dict(mode="stamps", stamp_corners="centers", stamp_rotation="full", version=4, seed=42)
+    batch = engine.generate("My stamp", encoded.getvalue(), scale=3, stamp_center=False, **options)
+    entry, = batch.results
+    decode_frames(entry.preview, entry.payload)
+    with Image.open(io.BytesIO(batch.reference_input)) as normalized:
+        alpha = normalized.getchannel("A")
+        left, top, right, bottom = alpha.getbbox()
+        assert abs((right - left) - (bottom - top)) <= 1
+        assert alpha.crop((left, top, right, bottom)).getextrema() == (255, 255)
+    centered, = engine.generate("My stamp", batch.reference_input, scale=18, **options).results
+    decode_frames(centered.image, entry.payload)
+    with Image.open(io.BytesIO(centered.image)) as image:
+        assert image.getpixel((image.width // 2, image.height // 2))[:3] == color
+
+
+def test_stamps_without_a_center_trace_the_mosaic_target(engine):
+    source = Image.new("RGBA", (256, 256))
+    drawing = ImageDraw.Draw(source)
+    drawing.ellipse((98, 20, 157, 79), fill=(34, 66, 81))
+    drawing.polygon([(128, 74), (40, 215), (215, 215)], fill=(34, 66, 81))
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    options = dict(version=10, seed=42, scale=12)
+    entry, = engine.generate("Portrait", encoded.getvalue(), mode="stamps", stamp_center=False, **options).results
+    decode_frames(entry.image, entry.payload)
+    assert sum(entry.block_errors) == entry.changed_codewords > 0
+    assert all(used <= capacity - 2 for used, capacity in zip(entry.block_errors, entry.block_capacities, strict=True))
+    with Image.open(io.BytesIO(entry.target_preview)) as preview, Image.open(io.BytesIO(entry.image)) as image:
+        target = np.asarray(preview.convert("L")) < 128
+        unit = options["scale"]
+        ink = np.asarray(image.convert("L"))[4 * unit:-4 * unit, 4 * unit:-4 * unit] < 160
+        coverage = ink.reshape(preview.height, unit, preview.width, unit).mean(axis=(1, 3))
+        assert coverage[target].mean() > 2 * coverage[~target].mean()
 
 
 def test_stamped_modules_and_eyes_use_only_the_uploaded_ink(engine):

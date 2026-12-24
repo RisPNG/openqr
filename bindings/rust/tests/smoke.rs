@@ -23,7 +23,8 @@ fn repeated_stamps_without_a_center() {
     let result = batch.get(0).unwrap();
     assert_eq!(result.mode, Mode::Stamps);
     assert_eq!(result.verified_frames, 1);
-    assert_eq!(result.changed_codewords, 0);
+    assert_eq!(result.artwork_fraction, Some(0.0));
+    assert!(result.target_preview.is_some());
     assert_eq!(result.payload, b"Stamps");
 }
 

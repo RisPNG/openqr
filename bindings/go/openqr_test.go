@@ -65,8 +65,11 @@ func TestStamps(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := batch.Results[0]
-	if result.Mode != Stamps || result.VerifiedFrames != 1 || result.ChangedCodewords != 0 || !bytes.Equal(result.Payload, payload) {
+	if result.Mode != Stamps || result.VerifiedFrames != 1 || !bytes.Equal(result.Payload, payload) {
 		t.Fatal("unexpected stamped QR result")
+	}
+	if result.ArtworkFraction == nil || *result.ArtworkFraction != 0 || len(result.TargetPreview) == 0 {
+		t.Fatal("expected a mosaic target without a center stamp")
 	}
 }
 

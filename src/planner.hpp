@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openqr {
@@ -50,16 +51,40 @@ struct MosaicDesign {
     double score = 0;
 };
 
-struct StampDesign {
-    struct Stamp {
-        int column, row, side;
-        double width, angle;
+struct Stamp {
+    double x, y, width, angle;
+    bool grouped;
+};
+
+struct StampReference {
+    static constexpr int max_span = 6;
+
+    struct Placement {
+        double x, y, angle;
+        std::vector<std::pair<int, int>> fringe;
     };
 
-    std::vector<Stamp> body;
-    int center_row = 0;
-    int center_side = 0;
+    struct Pattern {
+        double width;
+        std::vector<std::pair<int, int>> cells;
+        std::vector<Placement> placements;
+    };
+
+    int left, top, width, height;
+    double origin_x, origin_y, density, max_angle;
+    std::vector<int> coverage;
+    std::vector<Pattern> patterns;
+};
+
+struct StampCenter {
+    double width = 0, height = 0;
+    std::vector<std::uint8_t> reserved;
     std::vector<int> block_errors;
+};
+
+struct StampDesign {
+    std::vector<Stamp> body;
+    int rotation = 0;
 };
 
 QrCode encode_qr(std::span<const std::uint8_t> payload, int version, char error_correction, int mask = -1);
@@ -67,7 +92,9 @@ MosaicReference prepare_mosaic_reference(const PreparedArtwork& artwork, int siz
 std::vector<MosaicDesign> design_mosaics(const QrCode& qr, const MosaicReference* reference,
                                        std::uint32_t seed, int recovery_margin,
                                        bool color, double edit_fraction);
-StampDesign design_stamps(const QrCode& qr, std::uint32_t seed, int recovery_margin,
-                          double max_angle, double center_fraction);
+StampReference prepare_stamp_reference(const Image& image, double max_angle);
+StampCenter fit_stamp_center(const QrCode& qr, const StampReference& reference, int recovery_margin, int max_extent);
+StampDesign design_stamps(const QrCode& qr, const StampReference& reference, const StampCenter& center,
+                          const MosaicDesign* mosaic, const MosaicReference* target, std::uint32_t seed, int round);
 
 }

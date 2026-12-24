@@ -137,24 +137,40 @@ int main() {
                 require(design.colors == designs.front().colors, "Artwork reduction changed original ink colors");
             }
         }
+        const openqr::Image square{16, 16, std::vector<std::uint8_t>(16 * 16 * 4, 255)};
+        const auto stamp_reference = openqr::prepare_stamp_reference(square, .55);
         for (int version = 1; version <= 40; ++version) {
             const auto code = openqr::encode_qr(bytes("QR"), version, 'H');
-            const auto stamps = openqr::design_stamps(code, 42, 2, .55, 1);
             const int size = code.size;
-            const int radius = stamps.center_side / 2;
-            require(radius > 0, "The reference should fit in an H-level code");
+            const auto center = openqr::fit_stamp_center(code, stamp_reference, 2, size);
+            require(center.width > 0 && center.width == center.height, "The square reference should fit in an H-level code");
+            require(center.reserved[size * size / 2], "The image must remain centered even over an alignment pattern");
+            for (std::size_t block = 0; block < center.block_errors.size(); ++block)
+                require(center.block_errors[block] <= code.block_capacities[block] - 2, "The image consumed the recovery reserve");
+
+            const auto stamps = openqr::design_stamps(code, stamp_reference, center, nullptr, nullptr, 42, 0);
             std::vector<int> coverage(code.matrix.size());
+            bool small = false, large = false;
             for (const auto& stamp : stamps.body) {
                 require(std::abs(stamp.angle) <= .55, "Stamp rotation exceeded the requested range");
-                for (int y = stamp.row; y < stamp.row + stamp.side; ++y)
-                    for (int x = stamp.column; x < stamp.column + stamp.side; ++x)
-                        ++coverage.at(y * size + x);
+                small |= stamp.width < .8;
+                large |= stamp.width > 1.5;
+                const double c = std::cos(stamp.angle), s = std::sin(stamp.angle);
+                for (int y = static_cast<int>(stamp.y - stamp.width); y < stamp.y + stamp.width; ++y) {
+                    for (int x = static_cast<int>(stamp.x - stamp.width); x < stamp.x + stamp.width; ++x) {
+                        const double dx = x + .5 - stamp.x, dy = y + .5 - stamp.y;
+                        if (std::abs(dx * c + dy * s) < stamp.width * .5 && std::abs(dx * s - dy * c) < stamp.width * .5)
+                            ++coverage.at(y * size + x);
+                    }
+                }
             }
+            require(small && large, "A layout should mix single-module and larger stamps");
             for (int index = 0; index < size * size; ++index) {
-                const bool center = std::abs(index / size - stamps.center_row) <= radius && std::abs(index % size - size / 2) <= radius;
                 const bool writable = code.roles[index] == openqr::ModuleRole::data || code.roles[index] == openqr::ModuleRole::remainder;
-                require(!center || writable, "A fixed pattern would cover the center image");
-                require(coverage[index] == (writable && !center && code.matrix[index]), "Stamps must cover each remaining dark data module exactly once");
+                require(!center.reserved[index] || writable || code.roles[index] == openqr::ModuleRole::alignment,
+                        "The center would cover a protected function pattern");
+                require(coverage[index] == (writable && !center.reserved[index] && code.matrix[index]),
+                        "Stamps must cover each remaining dark data module exactly once");
             }
         }
         for (std::uint8_t gray : {127, 128}) {

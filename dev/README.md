@@ -83,7 +83,7 @@ File.write!("qr.png", hd(batch.results).image)
 
 ### Stamps
 
-The Stamps mode repeats a still image across the dark modules of a QR code. It keeps the uploaded background and any transparency. The engine uses larger copies where one image covers several adjacent dark modules. For narrow or hollow shapes, it overlaps copies of the same image to keep the code readable. It adjusts the brightness of the small copies and leaves the large centre image at the requested brightness. The seed controls the arrangement, sizes and angles.
+The Stamps mode repeats a still image across the dark modules of a QR code. It keeps the uploaded background and any transparency. The engine fits the largest copies first, matching their outlines to groups of dark modules, then uses smaller copies in the gaps. For narrow or hollow shapes, it can overlap copies of the same image within a module to keep the code readable. It adjusts the brightness of the small copies and leaves the large centre image at the requested brightness. The seed controls the arrangement, sizes and angles.
 
 ```sh
 openqr --payload "https://example.com" --mode stamps --reference logo.png --version 5 --seed 42 --output out
@@ -93,7 +93,9 @@ openqr --payload "https://example.com" --mode stamps --reference logo.png --vers
 
 Select `OPENQR_STAMPS` in C. The default flags enable the centre image. Use `OPENQR_STAMP_NO_CENTER` to turn it off. The Python options are `mode="stamps"`, `stamp_corners="frames"`, `stamp_rotation="tilt"` and `stamp_center=True`. Elixir uses atoms for the mode and style choices. For example, `OpenQR.Engine.generate("QR", mode: :stamps, reference: File.read!("logo.png"), stamp_rotation: :full)` returns a batch of PNGs.
 
-The engine keeps the large image horizontally centred and moves it vertically to fit between alignment patterns. It can reduce or omit the image to preserve the recovery reserve of each block. `artwork_fraction` gives the width reserved for the centre image as a fraction of the code width, excluding the quiet zone. `block_errors` and `changed_codewords` count every codeword that touches that area, even when some of its modules keep their original colour. A stamped layout must decode with local thresholding before the engine writes and verifies the PNG.
+The engine centres the visible bounds of the image on both axes and keeps its proportions. It fits stamps around the outline, leaving enclosed holes clear. An interior alignment pattern that intersects the image gives way to it. The engine skips a version if it cannot verify a centred layout within the recovery reserve. `artwork_fraction` gives the longer side of the centre image as a fraction of the code width, excluding the quiet zone. `block_errors` and `changed_codewords` count every codeword touched by the reserved area.
+
+With the centre image off, the engine uses the Mosaic target and layout ranking. Larger stamps trace the image and smaller ones fill the surrounding modules. `target_preview` shows the target, `artwork_fraction` is zero and the error counts reflect the Mosaic edits. Both layouts must decode with local thresholding before the engine writes and verifies the PNG.
 
 ## Public contract
 

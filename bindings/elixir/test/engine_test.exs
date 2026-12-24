@@ -19,7 +19,8 @@ defmodule OpenQR.EngineTest do
                options ++ [stamp_center: false, stamp_corners: :classic, stamp_rotation: :upright]
              )
 
-    assert plain.changed_codewords == 0
+    assert plain.artwork_fraction == 0
+    assert byte_size(plain.target_preview) > 0
     assert plain.image != entry.image
     assert {:ok, %{verified: true}} = OpenQR.Engine.inspect_image(plain.image, "Stamps")
     assert {:error, _} = OpenQR.Engine.generate("Stamps", mode: :stamps)

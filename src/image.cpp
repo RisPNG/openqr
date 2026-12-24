@@ -230,12 +230,21 @@ Image resample_image(const Image& source, int width, int height, bool box,
     return result;
 }
 
-Image contain_reference(const Image& image) {
+Image contain_reference(const Image& image, bool preserve_outline = false) {
     const double scale = std::min(512.0 / image.width, 512.0 / image.height);
     const int width = std::max(1, static_cast<int>(std::nearbyint(image.width * scale)));
     const int height = std::max(1, static_cast<int>(std::nearbyint(image.height * scale)));
     Image result{512, 512, std::vector<std::uint8_t>(512 * 512 * 4)};
-    Image scaled = resize_image(image, width, height);
+    bool cutout = false;
+    if (preserve_outline && scale > 1.) {
+        for (std::size_t i = 3; i < image.pixels.size(); i += 4) {
+            if (!image.pixels[i]) {
+                cutout = true;
+                break;
+            }
+        }
+    }
+    Image scaled = resize_image(image, width, height, cutout);
     const int x = static_cast<int>(std::nearbyint((512 - width) * .5));
     const int y = static_cast<int>(std::nearbyint((512 - height) * .5));
     composite_image(result, scaled, x, y, true);
@@ -608,11 +617,11 @@ Image resize_image(const Image& image, int width, int height, bool box) {
     return resample_image(image, width, height, box);
 }
 
-Animation normalize_reference(const Animation& reference) {
+Animation normalize_reference(const Animation& reference, bool preserve_outline) {
     Animation result;
     result.loop = reference.loop;
     for (const auto& frame : reference.frames)
-        result.frames.push_back({contain_reference(frame.image), frame.duration_ms});
+        result.frames.push_back({contain_reference(frame.image, preserve_outline), frame.duration_ms});
     return result;
 }
 

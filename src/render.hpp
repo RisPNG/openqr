@@ -33,7 +33,8 @@ class StampRenderer {
 public:
     StampRenderer(const Image& reference, int scale, std::uint32_t flags);
     ~StampRenderer();
-    Image render(const QrCode& qr, const StampDesign& design) const;
+    Image render(const QrCode& qr, const StampDesign& design, const StampCenter& center, unsigned attempt) const;
+    const StampReference profile;
 
 private:
     struct Artwork;
