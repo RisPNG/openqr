@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then python=build/test-env/Scripts/python.exe; else python=build/test-env/bin/python; fi
-          mise exec -- uv pip sync --python "$python" --require-hashes tests/requirements.txt
+          mise exec -- uv pip sync --cache-dir build/uv-cache --python "$python" --require-hashes tests/requirements.txt
       - name: Test public API and CLI with independent decoding
         if: matrix.architecture == 'x86_64'
         shell: bash
