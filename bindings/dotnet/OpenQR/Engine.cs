@@ -15,16 +15,14 @@ public sealed record Options
     public bool RandomizeSeed { get; init; }
     public bool Picture { get; init; }
     public bool Stamps { get; init; }
-    public string StampCorners { get; init; } = "frames";
-    public string StampRotation { get; init; } = "tilt";
     public bool StampCenter { get; init; } = true;
     public double Contrast { get; init; } = 1;
     public double Brightness { get; init; } = 1;
     public uint BackgroundRgba { get; init; }
     public byte[]? BackgroundImage { get; init; }
     public string BodyShape { get; init; } = "rounded";
-    public string EyeFrame { get; init; } = "rounded-dots";
-    public string EyeBall { get; init; } = "dots";
+    public string EyeFrame { get; init; } = "";
+    public string EyeBall { get; init; } = "";
 }
 
 public sealed record Generated(byte[] Image, byte[] Preview, string ImageFormat, byte[]? Svg, byte[] Payload, uint Version, uint Seed, bool Picture, uint VerifiedFrames, uint TotalFrames, uint ChangedCodewords, uint LayoutAttempts, char ErrorCorrection, double? ArtworkFraction, double ColorExposure, int[] BlockErrors, int[] BlockCapacities, byte[]? TargetPreview);
@@ -95,24 +93,7 @@ public static class Engine
         };
         if (options.Stamps && options.Picture) throw new ArgumentException("Choose one QR mode.", nameof(options));
         request.Options.Mode = options.Stamps ? 2 : options.Picture ? 1 : 0;
-        if (options.Stamps)
-        {
-            request.Options.Flags |= options.StampCorners switch
-            {
-                "frames" => 0u,
-                "classic" => 256u,
-                "centers" => 512u,
-                _ => throw new ArgumentOutOfRangeException(nameof(options.StampCorners), "Choose classic, centers, or frames for stamp corners.")
-            };
-            request.Options.Flags |= options.StampRotation switch
-            {
-                "tilt" => 0u,
-                "upright" => 1024u,
-                "full" => 2048u,
-                _ => throw new ArgumentOutOfRangeException(nameof(options.StampRotation), "Choose upright, tilt, or full for stamp rotation.")
-            };
-            if (!options.StampCenter) request.Options.Flags |= 4096u;
-        }
+        if (options.Stamps && !options.StampCenter) request.Options.Flags |= 4096u;
         request.Options.Contrast = options.Contrast;
         request.Options.Brightness = options.Brightness;
         request.Options.BackgroundRgba = options.BackgroundRgba;

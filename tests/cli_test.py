@@ -69,8 +69,8 @@ def test_cli_payload_file_retains_nul_and_unicode_input_paths(cli, tmp_path):
 def test_cli_renders_stamps_with_the_selected_options(cli, tmp_path):
     source = Path(__file__).parent / "fixtures" / "playstation.jpg"
     process = subprocess.run([str(cli), "--payload", "Stamps", "--reference", str(source), "--output", str(tmp_path),
-                              "--mode", "stamps", "--version", "4", "--seed", "42", "--stamp-corners", "centers",
-                              "--stamp-rotation", "full", "--no-stamp-center"], capture_output=True, encoding="utf-8")
+                              "--mode", "stamps", "--version", "4", "--seed", "42", "--eye-frame", "rounded",
+                              "--eye-ball", "stamp", "--no-stamp-center"], capture_output=True, encoding="utf-8")
     assert process.returncode == 0, process.stderr
     entry, = json.loads(process.stdout)["results"]
     assert entry["changed_codewords"] > 0

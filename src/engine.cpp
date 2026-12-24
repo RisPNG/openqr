@@ -30,7 +30,8 @@
 
 namespace openqr {
 
-bool verify_frames(const Animation& animation, std::span<const std::uint8_t> payload, bool require_local) {
+bool verify_frames(const Animation& animation, std::span<const std::uint8_t> payload, bool require_local,
+                   std::vector<std::uint8_t>* sampled) {
     for (const auto& frame : animation.frames) {
         bool verified = false;
         const ZXing::ImageView image(frame.image.pixels.data(), frame.image.width,
@@ -39,6 +40,13 @@ bool verify_frames(const Animation& animation, std::span<const std::uint8_t> pay
             auto options = ZXing::ReaderOptions().formats(ZXing::BarcodeFormat::QRCode).binarizer(binarizer);
             for (const auto& barcode : ZXing::ReadBarcodes(image, options)) {
                 if (std::ranges::equal(barcode.bytes(), payload)) {
+                    if (sampled) {
+                        const auto symbol = barcode.symbol();
+                        sampled->resize(symbol.width() * symbol.height());
+                        for (int y = 0; y < symbol.height(); ++y)
+                            for (int x = 0; x < symbol.width(); ++x)
+                                (*sampled)[y * symbol.width() + x] = !*symbol.data(x, y);
+                    }
                     verified = true;
                     break;
                 }
@@ -255,12 +263,13 @@ bool can_vary_url(std::span<const std::uint8_t> payload) {
 struct Layout {
     QrCode qr;
     std::optional<MosaicDesign> design;
+    StampCenter center;
 };
 
 }
 
 Batch generate(const openqr_request& request) {
-    const auto& options = request.options;
+    auto options = request.options;
     if (!request.payload.data || !request.payload.size || request.payload.size > 16384 ||
         std::all_of(request.payload.data, request.payload.data + request.payload.size,
                     [](auto c) { return c == ' ' || (c >= 9 && c <= 13); }))
@@ -279,12 +288,8 @@ Batch generate(const openqr_request& request) {
     if (!std::isfinite(options.contrast) || options.contrast < .1 || options.contrast > 3) throw std::invalid_argument("Contrast must be between 0.1 and 3.");
     if (!std::isfinite(options.brightness) || options.brightness < .1 || options.brightness > 3) throw std::invalid_argument("Brightness must be between 0.1 and 3.");
     if ((options.background_rgba & 255) != 0 && (options.background_rgba & 255) != 255) throw std::invalid_argument("Use a solid background color or transparent.");
-    constexpr auto corner_flags = OPENQR_STAMP_CORNERS_CLASSIC | OPENQR_STAMP_CORNERS_CENTERS;
-    constexpr auto rotation_flags = OPENQR_STAMP_ROTATION_UPRIGHT | OPENQR_STAMP_ROTATION_FULL;
-    const auto stamp_flags = stamps ? corner_flags | rotation_flags | OPENQR_STAMP_NO_CENTER : 0;
+    const auto stamp_flags = stamps ? OPENQR_STAMP_NO_CENTER : 0;
     if (options.flags & ~(OPENQR_COLOR | OPENQR_VARY_URL | OPENQR_SEED_SET | OPENQR_RANDOMIZE_SEED | OPENQR_ERROR_CORRECTION_MASK | stamp_flags)) throw std::invalid_argument("Unknown OpenQR option flags.");
-    if ((options.flags & corner_flags) == corner_flags) throw std::invalid_argument("Choose one stamp corner style.");
-    if ((options.flags & rotation_flags) == rotation_flags) throw std::invalid_argument("Choose one stamp rotation.");
     const auto correction_flags = options.flags & OPENQR_ERROR_CORRECTION_MASK;
     if (correction_flags && (correction_flags & (correction_flags - 1))) throw std::invalid_argument("Choose one error correction level.");
     char selected_correction = 0;
@@ -294,10 +299,14 @@ Batch generate(const openqr_request& request) {
         case OPENQR_ERROR_CORRECTION_Q: selected_correction = 'Q'; break;
         case OPENQR_ERROR_CORRECTION_H: selected_correction = 'H'; break;
     }
+    if (options.eye_frame && !*options.eye_frame) options.eye_frame = stamps ? "stamp" : "rounded-dots";
+    if (options.eye_ball && !*options.eye_ball) options.eye_ball = stamps ? "stamp" : "dots";
     const std::array selected_styles{options.body_shape, options.eye_frame, options.eye_ball};
     const std::array catalogs{body_styles(), eye_frame_styles(), eye_ball_styles()};
     for (std::size_t i = 0; i < catalogs.size(); ++i) {
-        if (!selected_styles[i] || std::ranges::none_of(catalogs[i], [&](const Style& style) { return style.id == selected_styles[i]; }))
+        const std::string_view id = selected_styles[i] ? selected_styles[i] : "";
+        if (stamps && i && id == "stamp") continue;
+        if ((stamps && id == "follow-body") || std::ranges::find(catalogs[i], id, &Style::id) == catalogs[i].end())
             throw std::invalid_argument("Choose a valid body, eye frame, and eye center style.");
     }
 
@@ -330,7 +339,22 @@ Batch generate(const openqr_request& request) {
                                     options.brightness, options.mode == OPENQR_MOSAIC, stamps);
         batch.reference_preview = encode_png(resize_image(reference.frames.front().image, 256, 256));
         if (stamps) {
-            stamp_renderer.emplace(reference.frames.front().image, static_cast<int>(options.scale), options.flags);
+            auto eye_color = artwork.matte;
+            if (!(options.background_rgba & 255) &&
+                (std::string_view(options.eye_frame) != "stamp" || std::string_view(options.eye_ball) != "stamp")) {
+                const auto& pixels = normalized.frames.front().image.pixels;
+                std::array<std::uint64_t, 3> sums{};
+                std::uint64_t weight = 0;
+                for (std::size_t i = 0; i < pixels.size(); i += 4) {
+                    const auto alpha = pixels[i + 3];
+                    weight += alpha;
+                    for (int c = 0; c < 3; ++c) sums[c] += pixels[i + c] * alpha;
+                }
+                if (!weight) throw std::invalid_argument("Use a visible reference image for Stamps.");
+                for (int c = 0; c < 3; ++c) eye_color[c] = static_cast<std::uint8_t>((sums[c] + weight / 2) / weight);
+            }
+            stamp_renderer.emplace(reference.frames.front().image, static_cast<int>(options.scale),
+                                   options.eye_frame, options.eye_ball, eye_color);
             if (!stamp_center)
                 artwork = prepare_reference(normalized, backdrop, options.background_rgba, color, options.contrast,
                                             options.brightness, true);
@@ -364,7 +388,7 @@ Batch generate(const openqr_request& request) {
             catch (const std::length_error&) { continue; }
             if (base.block_capacities.empty() || *std::ranges::min_element(base.block_capacities) <= static_cast<int>(options.recovery_margin)) continue;
             fits_content = true;
-            StampCenter center;
+            double max_extent = base.size;
             std::uint32_t version_seed = batch.seed;
             CPythonRandom version_rng(static_cast<std::uint64_t>(batch.seed) ^ (static_cast<std::uint64_t>(version) << 32));
             std::set<std::uint32_t> used_seeds{batch.seed};
@@ -372,11 +396,6 @@ Batch generate(const openqr_request& request) {
             const int rounds = mosaic_reference || vary_url || stamp_center ? 5 : 1;
             for (int round = 0; round < rounds && !accepted; ++round) {
                 const double fraction = fractions[round];
-                if (stamp_center && round != 1) {
-                    const int extent = round ? static_cast<int>(std::max(center.width, center.height) * .9) : base.size;
-                    center = fit_stamp_center(base, stamp_renderer->profile, static_cast<int>(options.recovery_margin), extent);
-                    if (!center.width) break;
-                }
                 CPythonRandom rng(version_seed);
                 std::vector<std::uint8_t> encoded_payload(payload.begin(), payload.end());
                 if (vary_url) {
@@ -398,13 +417,30 @@ Batch generate(const openqr_request& request) {
                     masks.insert(masks.begin(), qr.mask);
                 }
                 std::vector<Layout> layouts;
+                std::vector<QrCode> stamp_masks;
                 for (int mask : masks) {
                     auto candidate = mask == qr.mask ? qr : encode_qr(encoded_payload, version, correction, mask);
                     if (mosaic_layout) {
                         for (auto& design : design_mosaics(candidate, mosaic_reference ? &*mosaic_reference : nullptr,
                                                           version_seed, static_cast<int>(options.recovery_margin), color, fraction))
-                            layouts.push_back({candidate, std::move(design)});
-                    } else layouts.push_back({std::move(candidate), std::nullopt});
+                            layouts.push_back({candidate, std::move(design), {}});
+                    } else if (stamp_center) stamp_masks.push_back(std::move(candidate));
+                    else layouts.push_back({std::move(candidate), std::nullopt, {}});
+                }
+                if (stamp_center) {
+                    auto centers = fit_stamp_centers(stamp_masks, stamp_renderer->profile,
+                                                     static_cast<int>(options.recovery_margin), max_extent);
+                    for (std::size_t i = 0; i < centers.size(); ++i)
+                        if (centers[i].width)
+                            layouts.push_back({std::move(stamp_masks[i]), std::nullopt, std::move(centers[i])});
+                    if (layouts.empty()) break;
+                    std::stable_sort(layouts.begin(), layouts.end(), [](const auto& left, const auto& right) {
+                        const auto& a = left.center.block_errors;
+                        const auto& b = right.center.block_errors;
+                        return std::accumulate(a.begin(), a.end(), 0) < std::accumulate(b.begin(), b.end(), 0);
+                    });
+                    const auto& largest = layouts.front().center;
+                    max_extent = std::max(largest.width, largest.height) - .25 * (1 << round);
                 }
                 if (mosaic_layout) std::stable_sort(layouts.begin(), layouts.end(), [](const auto& left, const auto& right) { return left.design->score < right.design->score; });
                 std::vector<std::uint8_t> original_colors, previous_colors;
@@ -427,12 +463,14 @@ Batch generate(const openqr_request& request) {
                     }
                     for (auto& layout : layouts) {
                         ++attempts;
+                        const auto& center = layout.center;
                         Animation rendered;
                         std::optional<MosaicScene> mosaic;
                         rendered.loop = reference.loop;
                         if (stamp_renderer) {
                             auto design = design_stamps(layout.qr, stamp_renderer->profile, center, layout.design ? &*layout.design : nullptr,
-                                                        mosaic_reference ? &*mosaic_reference : nullptr, version_seed, round);
+                                                        mosaic_reference ? &*mosaic_reference : nullptr, version_seed,
+                                                        stamp_center ? std::min(4, static_cast<int>(attempts) - 1) : round);
                             rendered.frames.push_back({stamp_renderer->render(layout.qr, design, center, attempts), 100});
                         } else if (layout.design) {
                             if (level != 20) layout.design->colors = colors;
@@ -442,7 +480,23 @@ Batch generate(const openqr_request& request) {
                             for (const auto& frame : reference.frames) rendered.frames.push_back({render_picture(layout.qr, frame.image, static_cast<int>(options.scale)), frame.duration_ms});
                         }
                         const bool animated = rendered.frames.size() > 1;
-                        if (!animated && !verify_frames(rendered, encoded_payload, stamps)) continue;
+                        std::vector<std::uint8_t> sampled;
+                        if (!animated && !verify_frames(rendered, encoded_payload, stamps, stamps ? &sampled : nullptr)) continue;
+                        Generated entry;
+                        entry.block_capacities.assign(layout.qr.block_capacities.begin(), layout.qr.block_capacities.end());
+                        if (stamps) {
+                            if (sampled.size() != layout.qr.matrix.size()) continue;
+                            entry.block_errors = stamp_errors(layout.qr, sampled);
+                            bool within_budget = true;
+                            for (std::size_t i = 0; i < entry.block_errors.size(); ++i)
+                                if (entry.block_errors[i] + static_cast<int>(options.recovery_margin) > entry.block_capacities[i])
+                                    within_budget = false;
+                            if (!within_budget) continue;
+                            entry.changed_codewords = std::accumulate(entry.block_errors.begin(), entry.block_errors.end(), 0u);
+                        } else if (layout.design) {
+                            entry.block_errors.assign(layout.design->block_errors.begin(), layout.design->block_errors.end());
+                            entry.changed_codewords = layout.design->changed_codewords;
+                        } else entry.block_errors.resize(entry.block_capacities.size(), 0);
                         auto image = animated ? encode_gif(rendered) : encode_png(rendered.frames.front().image);
                         auto serialized = decode_image(image, {.input_limits = false});
                         if (!verify_frames(serialized, encoded_payload)) continue;
@@ -456,7 +510,6 @@ Batch generate(const openqr_request& request) {
                                 frame.image = resize_image(stamps ? rendered.frames.front().image : frame.image, preview_side, preview_side, stamps);
                             if (!stamps || verify_frames(serialized, encoded_payload, true)) break;
                         }
-                        Generated entry;
                         entry.version = version;
                         entry.seed = stamps ? batch.seed : version_seed;
                         entry.mode = options.mode;
@@ -473,14 +526,6 @@ Batch generate(const openqr_request& request) {
                                         animated ? encode_gif(serialized) : encode_png(serialized.frames.front().image);
                         entry.svg.assign(svg.begin(), svg.end());
                         entry.target_preview = target_preview;
-                        entry.block_capacities.assign(layout.qr.block_capacities.begin(), layout.qr.block_capacities.end());
-                        if (layout.design) {
-                            entry.block_errors.assign(layout.design->block_errors.begin(), layout.design->block_errors.end());
-                            entry.changed_codewords = layout.design->changed_codewords;
-                        } else if (stamp_center) {
-                            entry.block_errors.assign(center.block_errors.begin(), center.block_errors.end());
-                            entry.changed_codewords = std::accumulate(entry.block_errors.begin(), entry.block_errors.end(), 0u);
-                        } else entry.block_errors.resize(entry.block_capacities.size(), 0);
                         batch.entries.push_back(std::move(entry));
                         accepted = true;
                         break;

@@ -55,7 +55,9 @@ int main(void) {
     stamps.payload = (openqr_bytes){different_payload, sizeof(different_payload)};
     stamps.reference = entry.image;
     stamps.options.mode = OPENQR_STAMPS;
-    stamps.options.flags |= OPENQR_STAMP_ROTATION_FULL | OPENQR_STAMP_CORNERS_CENTERS | OPENQR_STAMP_NO_CENTER;
+    stamps.options.flags |= OPENQR_STAMP_NO_CENTER;
+    stamps.options.eye_frame = "rounded";
+    stamps.options.eye_ball = "stamp";
     openqr_result* stamped = NULL;
     CHECK(openqr_generate(&stamps, &stamped, &error) == OPENQR_OK);
     openqr_entry stamped_entry;
@@ -65,7 +67,7 @@ int main(void) {
     CHECK(stamped_entry.payload.size == sizeof(different_payload) && !memcmp(stamped_entry.payload.data, different_payload, sizeof(different_payload)));
     openqr_result_destroy(stamped);
     stamped = NULL;
-    stamps.options.flags |= OPENQR_STAMP_ROTATION_UPRIGHT;
+    stamps.options.eye_frame = "follow-body";
     CHECK(openqr_generate(&stamps, &stamped, &error) == OPENQR_INVALID_ARGUMENT);
     CHECK(stamped == NULL && error != NULL);
     openqr_error_destroy(error);

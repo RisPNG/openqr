@@ -1,6 +1,5 @@
 use openqr::{
-    ErrorCorrection, ImageFormat, Mode, Options, StampCorners, StampRotation, StyleCategory,
-    generate, style_preview, styles,
+    ErrorCorrection, ImageFormat, Mode, Options, StyleCategory, generate, style_preview, styles,
 };
 
 #[test]
@@ -13,8 +12,8 @@ fn repeated_stamps_without_a_center() {
     let source = generate(b"Artwork", None, None, &options).unwrap();
     let options = Options {
         mode: Mode::Stamps,
-        stamp_corners: StampCorners::Centers,
-        stamp_rotation: StampRotation::Full,
+        eye_frame: "rounded".into(),
+        eye_ball: "stamp".into(),
         stamp_center: false,
         ..options
     };

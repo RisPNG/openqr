@@ -70,14 +70,16 @@ struct StampReference {
         std::vector<Placement> placements;
     };
 
-    int left, top, width, height;
-    double origin_x, origin_y, density, max_angle;
+    int left, top, width, height, canvas;
+    double origin_x, origin_y, density;
     std::vector<int> coverage;
+    std::vector<std::uint8_t> dark;
     std::vector<Pattern> patterns;
 };
 
 struct StampCenter {
     double width = 0, height = 0;
+    int rotation = 0;
     std::vector<std::uint8_t> reserved;
     std::vector<int> block_errors;
 };
@@ -92,8 +94,10 @@ MosaicReference prepare_mosaic_reference(const PreparedArtwork& artwork, int siz
 std::vector<MosaicDesign> design_mosaics(const QrCode& qr, const MosaicReference* reference,
                                        std::uint32_t seed, int recovery_margin,
                                        bool color, double edit_fraction);
-StampReference prepare_stamp_reference(const Image& image, double max_angle);
-StampCenter fit_stamp_center(const QrCode& qr, const StampReference& reference, int recovery_margin, int max_extent);
+StampReference prepare_stamp_reference(const Image& image);
+std::vector<StampCenter> fit_stamp_centers(std::span<const QrCode> masks, const StampReference& reference,
+                                           int recovery_margin, double max_extent);
+std::vector<std::int32_t> stamp_errors(const QrCode& qr, std::span<const std::uint8_t> scanned);
 StampDesign design_stamps(const QrCode& qr, const StampReference& reference, const StampCenter& center,
                           const MosaicDesign* mosaic, const MosaicReference* target, std::uint32_t seed, int round);
 

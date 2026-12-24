@@ -104,22 +104,6 @@ pub enum Mode {
     Stamps = 2,
 }
 
-#[repr(u32)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StampCorners {
-    Frames = 0,
-    Classic = 256,
-    Centers = 512,
-}
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StampRotation {
-    Tilt = 0,
-    Upright = 1024,
-    Full = 2048,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImageFormat {
     Png,
@@ -154,8 +138,6 @@ pub struct Options {
     pub vary_url: bool,
     pub randomize_seed: bool,
     pub mode: Mode,
-    pub stamp_corners: StampCorners,
-    pub stamp_rotation: StampRotation,
     pub stamp_center: bool,
     pub contrast: f64,
     pub brightness: f64,
@@ -190,8 +172,6 @@ impl Default for Options {
                     2 => Mode::Stamps,
                     _ => Mode::Mosaic,
                 },
-                stamp_corners: StampCorners::Frames,
-                stamp_rotation: StampRotation::Tilt,
                 stamp_center: raw.flags & 4096 == 0,
                 contrast: raw.contrast,
                 brightness: raw.brightness,
@@ -450,10 +430,8 @@ pub fn generate(
             .error_correction
             .map_or(0, |correction| correction as u32);
     request.options.mode = options.mode as c_int;
-    if options.mode == Mode::Stamps {
-        request.options.flags |= options.stamp_corners as u32
-            | options.stamp_rotation as u32
-            | (u32::from(!options.stamp_center) << 12);
+    if options.mode == Mode::Stamps && !options.stamp_center {
+        request.options.flags |= 4096;
     }
     request.options.contrast = options.contrast;
     request.options.brightness = options.brightness;

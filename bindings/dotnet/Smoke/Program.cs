@@ -7,7 +7,7 @@ if (!entry.Payload.SequenceEqual(payload) || batch.Seed != 42 || entry.VerifiedF
     throw new InvalidOperationException("The managed/native result does not match the request.");
 if (entry.BlockErrors.Length != entry.BlockCapacities.Length || entry.BlockErrors.Any(error => error != 0))
     throw new InvalidOperationException("Invalid Reed-Solomon metadata.");
-var stamps = Engine.Generate(payload, entry.Image, new Options { Version = 4, Scale = 6, Stamps = true, StampCorners = "centers", StampRotation = "full", StampCenter = false }).Results.Single();
+var stamps = Engine.Generate(payload, entry.Image, new Options { Version = 4, Scale = 6, Stamps = true, EyeFrame = "rounded", EyeBall = "stamp", StampCenter = false }).Results.Single();
 if (stamps.Picture || stamps.Svg != null || stamps.VerifiedFrames != 1 || stamps.ArtworkFraction != 0 || !stamps.Payload.SequenceEqual(payload))
     throw new InvalidOperationException("Unexpected stamped QR result.");
 for (var category = 0; category < 3; ++category)

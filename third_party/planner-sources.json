@@ -19,7 +19,7 @@
     "version": "2.3.5",
     "files": ["numpy/random/src/pcg64/pcg64.h", "numpy/random/bit_generator.pyx"],
     "licenses": ["LICENSE.numpy-random", "LICENSE.numpy-seed-sequence", "pcg64.h"],
-    "changes": "Unmodified PCG64 header. SeedSequence's single-uint32, four-word-pool, unspawned initialization is ported to src/random.hpp for source-compatible artwork tie values."
+    "changes": "The PCG64 bounded sampler uses unsigned subtraction from zero to avoid MSVC warning C4146. SeedSequence's single-uint32, four-word-pool, unspawned initialization is ported to src/random.hpp for source-compatible artwork tie values."
   },
   "cpython-random": {
     "repository": "https://github.com/python/cpython",

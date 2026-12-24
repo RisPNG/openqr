@@ -62,8 +62,6 @@ int main(int argc, char** argv) {
                     "  --reference FILE          Artwork PNG/APNG, JPEG, WebP, GIF, or ICO\n"
                     "  --background FILE         Still background image\n"
                     "  --mode mosaic|picture|stamps  Artwork method (default mosaic)\n"
-                    "  --stamp-corners classic|centers|frames  Corner artwork (default frames)\n"
-                    "  --stamp-rotation upright|tilt|full      Stamp rotation (default tilt)\n"
                     "  --no-stamp-center         Omit the large center image\n"
                     "  --version 1..40           Single version (default all versions)\n"
                     "  --seed 0..4294967295      Deterministic search seed\n"
@@ -77,6 +75,7 @@ int main(int argc, char** argv) {
                     "  --brightness N            Reference brightness, 0.1..3\n"
                     "  --background-rgba HEX     RRGGBBAA, alpha 00 or ff\n"
                     "  --body STYLE --eye-frame STYLE --eye-ball STYLE\n"
+                    "                            In Stamps, use stamp (default) or a standard eye shape\n"
                     "  --styles                  Print available style IDs\n"
                     "Results and metadata are written to DIRECTORY. JSON metadata is also printed to stdout.\n";
                 return 0;
@@ -107,16 +106,6 @@ int main(int argc, char** argv) {
                 else if (value == "picture") request.options.mode = OPENQR_PICTURE;
                 else if (value == "stamps") request.options.mode = OPENQR_STAMPS;
                 else throw std::invalid_argument("Mode must be mosaic, picture, or stamps.");
-            } else if (option == "--stamp-corners") {
-                request.options.flags &= ~(OPENQR_STAMP_CORNERS_CLASSIC | OPENQR_STAMP_CORNERS_CENTERS);
-                if (value == "classic") request.options.flags |= OPENQR_STAMP_CORNERS_CLASSIC;
-                else if (value == "centers") request.options.flags |= OPENQR_STAMP_CORNERS_CENTERS;
-                else if (value != "frames") throw std::invalid_argument("Stamp corners must be classic, centers, or frames.");
-            } else if (option == "--stamp-rotation") {
-                request.options.flags &= ~(OPENQR_STAMP_ROTATION_UPRIGHT | OPENQR_STAMP_ROTATION_FULL);
-                if (value == "upright") request.options.flags |= OPENQR_STAMP_ROTATION_UPRIGHT;
-                else if (value == "full") request.options.flags |= OPENQR_STAMP_ROTATION_FULL;
-                else if (value != "tilt") throw std::invalid_argument("Stamp rotation must be upright, tilt, or full.");
             } else if (option == "--error-correction") {
                 request.options.flags &= ~OPENQR_ERROR_CORRECTION_MASK;
                 if (value == "L") request.options.flags |= OPENQR_ERROR_CORRECTION_L;

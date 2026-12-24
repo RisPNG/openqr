@@ -116,16 +116,6 @@ static ERL_NIF_TERM generate_native(ErlNifEnv* env, int argc, const ERL_NIF_TERM
         else if (enif_is_identical(value, enif_make_atom(env, "stamps"))) request.options.mode = OPENQR_STAMPS;
         else return enif_make_badarg(env);
     }
-    if (enif_get_map_value(env, argv[1], enif_make_atom(env, "stamp_corners"), &value)) {
-        if (enif_is_identical(value, enif_make_atom(env, "classic"))) request.options.flags |= OPENQR_STAMP_CORNERS_CLASSIC;
-        else if (enif_is_identical(value, enif_make_atom(env, "centers"))) request.options.flags |= OPENQR_STAMP_CORNERS_CENTERS;
-        else if (!enif_is_identical(value, enif_make_atom(env, "frames"))) return enif_make_badarg(env);
-    }
-    if (enif_get_map_value(env, argv[1], enif_make_atom(env, "stamp_rotation"), &value)) {
-        if (enif_is_identical(value, enif_make_atom(env, "upright"))) request.options.flags |= OPENQR_STAMP_ROTATION_UPRIGHT;
-        else if (enif_is_identical(value, enif_make_atom(env, "full"))) request.options.flags |= OPENQR_STAMP_ROTATION_FULL;
-        else if (!enif_is_identical(value, enif_make_atom(env, "tilt"))) return enif_make_badarg(env);
-    }
     if (enif_get_map_value(env, argv[1], enif_make_atom(env, "stamp_center"), &value)) {
         if (enif_is_identical(value, enif_make_atom(env, "false"))) request.options.flags |= OPENQR_STAMP_NO_CENTER;
         else if (!enif_is_identical(value, enif_make_atom(env, "true"))) return enif_make_badarg(env);

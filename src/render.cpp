@@ -1,7 +1,6 @@
 #include "render.hpp"
 
 #include <blend2d/blend2d.h>
-#include <openqr/openqr.h>
 
 #include <algorithm>
 #include <array>
@@ -78,6 +77,21 @@ struct Shape {
     std::vector<Part> parts;
 };
 
+void add_eye_frame(std::vector<Primitive>& primitives, std::string_view frame, int x, int y, int side,
+                   const std::array<std::uint8_t, 3>& color) {
+    if (frame == "dots" || frame == "dashed") {
+        primitives.push_back({frame == "dots" ? "frame-dots" : "frame-dashed", x, y, side, color, 15});
+    } else if (frame == "rounded-dots") {
+        for (int row = 0; row < side; ++row)
+            for (int col = 0; col < side; ++col)
+                if (!row || !col || row == side - 1 || col == side - 1)
+                    primitives.push_back({"rounded", x + col, y + row, 1, color, 15});
+    } else {
+        primitives.push_back({frame, x, y, side, color, 15});
+        primitives.push_back({frame == "slanted" ? "square" : frame, x + 1, y + 1, side - 2, {255, 255, 255}, 15});
+    }
+}
+
 std::vector<Part> shape_geometry(std::string_view shape, int side, int corners, int size) {
     std::vector<Part> parts;
     if (((shape == "circle" || shape == "small-dots" || shape == "random-dots") && side == 1) || shape == "circle") {
@@ -101,11 +115,11 @@ std::vector<Part> shape_geometry(std::string_view shape, int side, int corners, 
             parts.push_back({Part::Kind::rectangle, 0.25, 0.25, 0.5, side - 0.5});
             parts.push_back({Part::Kind::rectangle, side - 0.75, 0.25, 0.5, side - 0.5});
         }
-        for (int y = 0; y < 7; ++y) {
-            for (int x = 0; x < 7; ++x) {
-                if (x != 0 && x != 6 && y != 0 && y != 6) continue;
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                if (x != 0 && x != side - 1 && y != 0 && y != side - 1) continue;
                 if (shape == "frame-dots")
-                    parts.push_back({Part::Kind::ellipse, x * (side - 1.2) / 6, y * (side - 1.2) / 6, 1.2, 1.2});
+                    parts.push_back({Part::Kind::ellipse, x * (side - 1.2) / (side - 1), y * (side - 1.2) / (side - 1), 1.2, 1.2});
                 else
                     parts.push_back({Part::Kind::rectangle, x + 0.05, y + 0.05, 0.9, 0.9, 0.08});
             }
@@ -186,14 +200,7 @@ std::vector<Part> shape_geometry(std::string_view shape, int side, int corners, 
     return parts;
 }
 
-std::vector<std::uint8_t> rasterize_shape(const std::vector<Part>& parts, int side, int scale) {
-    const int resolution = scale * 4;
-    const int dimension = side * resolution;
-    BLImage image;
-    if (image.create(dimension, dimension, BL_FORMAT_PRGB32) != BL_SUCCESS) throw std::bad_alloc();
-    BLContext drawing(image);
-    drawing.clear_all();
-    drawing.scale(resolution);
+void paint_shape(BLContext& drawing, const std::vector<Part>& parts, int dimension, BLRgba32 color, double stroke = 0) {
     for (const auto& part : parts) {
         BLPath path;
         if (part.kind == Part::Kind::polygon) {
@@ -208,7 +215,7 @@ std::vector<std::uint8_t> rasterize_shape(const std::vector<Part>& parts, int si
             path.add_rect(part.x, part.y, part.width, part.height);
         } else {
             const double left = part.x, top = part.y, right = left + part.width, bottom = top + part.height;
-            const double radius = std::min({part.radius, part.width / 2, part.height / 2});
+            const double radius = std::min({part.radius * (1. - stroke), part.width / 2, part.height / 2});
             const double tl = part.corners & 1 ? radius : 0;
             const double tr = part.corners & 2 ? radius : 0;
             const double br = part.corners & 4 ? radius : 0;
@@ -229,8 +236,23 @@ std::vector<std::uint8_t> rasterize_shape(const std::vector<Part>& parts, int si
             else path.line_to(left, top);
             path.close();
         }
-        if (drawing.fill_path(path, BLRgba32{0xffffffffu}) != BL_SUCCESS) throw std::runtime_error("Unable to rasterize QR geometry.");
+        if (drawing.fill_path(path, color) != BL_SUCCESS) throw std::runtime_error("Unable to rasterize QR geometry.");
+        if (stroke) {
+            drawing.set_stroke_width(stroke);
+            drawing.stroke_path(path, color);
+        }
     }
+}
+
+std::vector<std::uint8_t> rasterize_shape(const std::vector<Part>& parts, int side, int scale) {
+    const int resolution = scale * 4;
+    const int dimension = side * resolution;
+    BLImage image;
+    if (image.create(dimension, dimension, BL_FORMAT_PRGB32) != BL_SUCCESS) throw std::bad_alloc();
+    BLContext drawing(image);
+    drawing.clear_all();
+    drawing.scale(resolution);
+    paint_shape(drawing, parts, dimension, BLRgba32{0xffffffffu});
     drawing.end();
     BLImageData data;
     if (image.get_data(&data) != BL_SUCCESS) throw std::runtime_error("Unable to read QR raster mask.");
@@ -296,12 +318,7 @@ MosaicScene::MosaicScene(const MosaicDesign& design, int scale, std::string_view
         if (module_shapes[1].empty()) {
             const auto center = (std::size_t(row + 3) * size + column + 3) * 3;
             const std::array<std::uint8_t, 3> color{design.colors[center], design.colors[center + 1], design.colors[center + 2]};
-            if (eye_frame == "dots" || eye_frame == "dashed")
-                primitives.push_back({eye_frame == "dots" ? "frame-dots" : "frame-dashed", column + 4, row + 4, 7, color, 15});
-            else {
-                primitives.push_back({eye_frame, column + 4, row + 4, 7, color, 15});
-                primitives.push_back({eye_frame == "slanted" ? "square" : eye_frame, column + 5, row + 5, 5, {255, 255, 255}, 15});
-            }
+            add_eye_frame(primitives, eye_frame, column + 4, row + 4, 7, color);
         }
     }
     for (int row = 0; row < size; ++row) {
@@ -438,20 +455,33 @@ Image render_picture(const QrCode& qr, const Image& reference, int scale) {
 
 struct StampRenderer::Artwork {
     int scale;
-    bool centers, frames;
+    bool stamp_frame, stamp_ball;
+    std::array<std::vector<Primitive>, 2> eyes;
     BLImage original, single, cluster, frame, marker;
     double zoom, density, anchor_x, anchor_y, aspect;
     BLPixelConverter to_rgba;
 };
 
-StampRenderer::StampRenderer(const Image& reference, int scale, std::uint32_t flags)
-    : profile(prepare_stamp_reference(reference, flags & OPENQR_STAMP_ROTATION_UPRIGHT ? 0. :
-                                      flags & OPENQR_STAMP_ROTATION_FULL ? std::numbers::pi : 32 * std::numbers::pi / 180)),
-      artwork_(std::make_unique<Artwork>()) {
+StampRenderer::StampRenderer(const Image& reference, int scale, std::string_view frame, std::string_view ball,
+                             const std::array<std::uint8_t, 3>& color)
+    : profile(prepare_stamp_reference(reference)), artwork_(std::make_unique<Artwork>()) {
     auto& art = *artwork_;
     art.scale = scale;
-    art.centers = !(flags & OPENQR_STAMP_CORNERS_CLASSIC);
-    art.frames = art.centers && !(flags & OPENQR_STAMP_CORNERS_CENTERS);
+    art.stamp_frame = frame == "stamp";
+    art.stamp_ball = ball == "stamp";
+    const int eye_luma = (77 * color[0] + 150 * color[1] + 29 * color[2]) / 256;
+    if ((!art.stamp_frame || !art.stamp_ball) && 255 - eye_luma <= 24)
+        throw std::invalid_argument("The eye color is too light to scan. Choose a darker logo background color or use Stamp for both eye shapes.");
+    for (int n : {5, 7}) {
+        auto& eye = art.eyes[n == 7];
+        if (!art.stamp_frame) add_eye_frame(eye, frame, 0, 0, n, color);
+        if (frame == "dots") eye.push_back({"rounded", 1, 1, n - 2, {255, 255, 255}, 15});
+        if (ball == "dots") {
+            for (int y = 2; y < n - 2; ++y)
+                for (int x = 2; x < n - 2; ++x)
+                    eye.push_back({"rounded", x, y, 1, color, 15});
+        } else if (!art.stamp_ball) eye.push_back({ball, 2, 2, n - 4, color, 15});
+    }
 
     const int left = profile.left, top = profile.top;
     const int width = profile.width, height = profile.height;
@@ -515,14 +545,15 @@ StampRenderer::StampRenderer(const Image& reference, int scale, std::uint32_t fl
     }
     art.zoom = std::clamp(std::sqrt(.8 / art.density), 1., 1.32);
 
+    const int marker_low = art.stamp_frame ? 48 : std::max(48, eye_luma / 2);
     const std::array layers{
         std::tuple{&art.single, scale, 0, 120},
         std::tuple{&art.cluster, cluster_size, 0, 120},
         std::tuple{&art.frame, scale, 0, 84},
-        std::tuple{&art.marker, scale * 3, 48, 68}
+        std::tuple{&art.marker, scale * 3, marker_low, marker_low + 20}
     };
-    for (const auto& [layer, side, low, high] : layers) {
-        auto image = layer == &art.cluster ? std::move(cluster) : resize_image(tile, side, side);
+    for (const auto& [layer, dimension, low, high] : layers) {
+        auto image = layer == &art.cluster ? std::move(cluster) : resize_image(tile, dimension, dimension);
         const int knee = (high - low) * 2 / 3;
         for (std::size_t i = 0; i < image.pixels.size(); i += 4) {
             auto* rgb = image.pixels.data() + i;
@@ -534,9 +565,9 @@ StampRenderer::StampRenderer(const Image& reference, int scale, std::uint32_t fl
                 rgb[c] = static_cast<std::uint8_t>(std::clamp(luma + (rgb[c] - light) * luma / std::max(luma, range), 0, 255));
         }
         BLImageData data;
-        if (layer->create(side, side, BL_FORMAT_PRGB32) != BL_SUCCESS || layer->make_mutable(&data) != BL_SUCCESS)
+        if (layer->create(dimension, dimension, BL_FORMAT_PRGB32) != BL_SUCCESS || layer->make_mutable(&data) != BL_SUCCESS)
             throw std::bad_alloc();
-        from_rgba.convert_rect(data.pixel_data, data.stride, image.pixels.data(), side * 4, side, side);
+        from_rgba.convert_rect(data.pixel_data, data.stride, image.pixels.data(), dimension * 4, dimension, dimension);
     }
 }
 
@@ -546,7 +577,7 @@ Image StampRenderer::render(const QrCode& qr, const StampDesign& design, const S
     const auto& art = *artwork_;
     const int size = qr.size;
     const int side = (size + 8) * art.scale;
-    const BLRgba32 paper{0xffffffffu}, ink{0xff161616u};
+    const BLRgba32 paper{0xffffffffu};
     BLImage raster;
     if (raster.create(side, side, BL_FORMAT_PRGB32) != BL_SUCCESS) throw std::bad_alloc();
     BLContext drawing(raster);
@@ -555,7 +586,10 @@ Image StampRenderer::render(const QrCode& qr, const StampDesign& design, const S
     drawing.translate(4., 4.);
     drawing.clip_to_rect(0, 0, size, size);
     drawing.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
+    drawing.save();
+    if (center.rotation) drawing.rotate(-center.rotation * std::numbers::pi / 180, size * .5, size * .5);
     const double coverage = .2 * std::min(3u, attempt - 1);
+    const double eye_stroke = std::max(coverage * .5, .75 / art.scale);
     for (const auto& stamp : design.body) {
         const double width = stamp.grouped ? stamp.width : std::lerp(stamp.width, 1., coverage) * art.zoom;
         const double anchor_x = stamp.grouped ? .5 : art.anchor_x;
@@ -568,12 +602,8 @@ Image StampRenderer::render(const QrCode& qr, const StampDesign& design, const S
         drawing.restore();
     }
 
-    drawing.save();
-    if (design.rotation) {
-        drawing.translate(size * .5, size * .5);
-        drawing.rotate(-design.rotation * std::numbers::pi / 180);
-        drawing.translate(-size * .5, -size * .5);
-    }
+    if (!center.rotation && design.rotation)
+        drawing.rotate(-design.rotation * std::numbers::pi / 180, size * .5, size * .5);
     const double inset_x = .5 - art.zoom * art.anchor_x;
     const double inset_y = .5 - art.zoom * art.anchor_y;
     for (int y = 0; y < size; ++y) {
@@ -583,7 +613,7 @@ Image StampRenderer::render(const QrCode& qr, const StampDesign& design, const S
             if (role == ModuleRole::data || role == ModuleRole::remainder) continue;
             if (role != ModuleRole::finder && role != ModuleRole::alignment) {
                 drawing.fill_rect(x, y, 1., 1., paper);
-                if (qr.matrix[index])
+                if (qr.matrix[index] && (center.reserved.empty() || !center.reserved[index]))
                     drawing.blit_image(BLRect(x + inset_x, y + inset_y, art.zoom, art.zoom), art.frame);
                 continue;
             }
@@ -597,7 +627,7 @@ Image StampRenderer::render(const QrCode& qr, const StampDesign& design, const S
                         if (center.reserved[index + row * size + column]) covered = true;
                 if (covered) continue;
             }
-            if (art.frames) {
+            if (art.stamp_frame) {
                 const int count = static_cast<int>(std::ceil((n - 1) / std::clamp(art.density, .35, 1.)));
                 drawing.save();
                 drawing.translate(x + n * .5, y + n * .5);
@@ -609,14 +639,33 @@ Image StampRenderer::render(const QrCode& qr, const StampDesign& design, const S
                     drawing.rotate(std::numbers::pi * .5);
                 }
                 drawing.restore();
-            } else drawing.fill_round_rect(x, y, n, n, .65, .65, ink);
-            drawing.fill_round_rect(x + 1, y + 1, n - 2, n - 2, .28, .28, paper);
-            if (art.centers) {
+                drawing.fill_round_rect(x + 1, y + 1, n - 2, n - 2, .28, .28, paper);
+            }
+            if (!art.eyes[n == 7].empty()) {
+                drawing.save();
+                drawing.translate(x + n * .5, y + n * .5);
+                drawing.rotate(design.rotation * std::numbers::pi / 180);
+                drawing.translate(-n * .5, -n * .5);
+                drawing.clip_to_rect(0, 0, n, n);
+                for (const auto& part : art.eyes[n == 7]) {
+                    drawing.save();
+                    drawing.translate(part.column, part.row);
+                    const auto& rgb = part.color;
+                    const bool fine = part.side == 1 || part.side == n - 2;
+                    const double stroke = part.shape == "frame-dots" ? 0. : fine ? eye_stroke * .5 : eye_stroke;
+                    paint_shape(drawing, shape_geometry(part.shape, part.side, part.corners, size),
+                                part.side * art.scale * 4, BLRgba32{rgb[0], rgb[1], rgb[2]}, stroke);
+                    drawing.restore();
+                }
+                drawing.restore();
+            }
+            if (art.stamp_ball) {
                 drawing.save();
                 drawing.clip_to_rect(x + 2, y + 2, n - 4, n - 4);
                 drawing.translate(x + n * .5, y + n * .5);
                 drawing.rotate(design.rotation * std::numbers::pi / 180);
-                const bool narrow = n == 7 && (art.density < .5 || art.aspect < .72 || art.aspect > 1.4);
+                const bool narrow = n == 7 && (art.density < .5 || art.aspect < .72 || art.aspect > 1.4 ||
+                                                 (attempt > 2 && art.density < .75));
                 if (narrow) {
                     const double spread = .3 * std::min(attempt, 3u);
                     for (double offset : {-1., 0., 1.}) {
@@ -627,11 +676,11 @@ Image StampRenderer::render(const QrCode& qr, const StampDesign& design, const S
                         }
                     }
                 }
-                const double width = (n - 4) * (narrow ? 1. : art.zoom);
+                const double width = (n - 4) * (narrow ? 1. : art.zoom) * (art.stamp_frame ? 1. : 1. - .25 * coverage);
                 drawing.blit_image(BLRect(-width * (narrow ? .5 : art.anchor_x), -width * (narrow ? .5 : art.anchor_y),
                                            width, width), art.marker);
                 drawing.restore();
-            } else drawing.fill_round_rect(x + 2, y + 2, n - 4, n - 4, .19, .19, ink);
+            }
         }
     }
     drawing.restore();

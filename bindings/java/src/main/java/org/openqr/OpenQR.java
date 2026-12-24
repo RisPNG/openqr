@@ -46,16 +46,14 @@ public final class OpenQR {
         public boolean randomizeSeed = false;
         public boolean picture = false;
         public boolean stamps = false;
-        public String stampCorners = "frames";
-        public String stampRotation = "tilt";
         public boolean stampCenter = true;
         public double contrast = 1;
         public double brightness = 1;
         public int backgroundRgba = 0;
         public byte[] backgroundImage = null;
         public String bodyShape = "rounded";
-        public String eyeFrame = "rounded-dots";
-        public String eyeBall = "dots";
+        public String eyeFrame = "";
+        public String eyeBall = "";
     }
 
     public record Generated(byte[] image, byte[] preview, String imageFormat, byte[] svg, byte[] payload, int version, long seed,
@@ -188,21 +186,7 @@ public final class OpenQR {
                 default -> throw new IllegalArgumentException("Error correction must be L, M, Q, H, or null for automatic selection.");
             };
             if (options.stamps && options.picture) throw new IllegalArgumentException("Choose one QR mode.");
-            if (options.stamps) {
-                flags |= switch (options.stampCorners) {
-                    case "frames" -> 0;
-                    case "classic" -> 256;
-                    case "centers" -> 512;
-                    default -> throw new IllegalArgumentException("Choose classic, centers, or frames for stamp corners.");
-                };
-                flags |= switch (options.stampRotation) {
-                    case "tilt" -> 0;
-                    case "upright" -> 1024;
-                    case "full" -> 2048;
-                    default -> throw new IllegalArgumentException("Choose upright, tilt, or full for stamp rotation.");
-                };
-                if (!options.stampCenter) flags |= 4096;
-            }
+            if (options.stamps && !options.stampCenter) flags |= 4096;
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("version")), options.version);
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("scale")), options.scale);
             nativeOptions.set(JAVA_INT, OPTIONS.byteOffset(groupElement("recovery_margin")), options.recoveryMargin);

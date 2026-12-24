@@ -356,37 +356,71 @@ def test_stamp_layout_replays_and_each_design_control_changes_the_intended_regio
     original, = batch.results
     assert original.changed_codewords > 0 and original.artwork_fraction > 0
     assert engine.generate(payload, batch.reference_input, **options).results == batch.results
-    results = {}
-    rotations = {original.image}
-    for change in ({"stamp_corners": "classic"}, {"stamp_corners": "centers"}, {"stamp_rotation": "upright"},
-                   {"stamp_rotation": "full"}, {"stamp_center": False}, {"randomize_seed": True}):
+    assert engine.generate(payload, source, **options, eye_frame="stamp", eye_ball="stamp").results == batch.results
+
+    for change in ({"stamp_center": False}, {"randomize_seed": True}):
         entry, = engine.generate(payload, source, **options, **change).results
         assert entry.image != original.image
         decode_frames(entry.image, payload)
         if "randomize_seed" in change:
             assert entry.seed != original.seed
-        if "stamp_center" in change:
+        else:
             assert entry.changed_codewords > 0 and entry.artwork_fraction == 0
             assert entry.target_preview == engine.generate(payload, source, version=4, seed=0).results[0].target_preview
-        if "stamp_rotation" in change:
-            rotations.add(entry.image)
-        if "stamp_corners" in change:
-            with Image.open(io.BytesIO(entry.image)) as image:
-                results[change["stamp_corners"]] = np.asarray(image.convert("RGB"))
-    with Image.open(io.BytesIO(original.image)) as image:
-        frames = np.asarray(image.convert("RGB"))
-    classic, centers = results["classic"], results["centers"]
-    unit = options["scale"]
-    origin = 4 * unit
-    finder_center = slice(origin + 2 * unit, origin + 5 * unit)
-    finder_edge = (slice(origin, origin + unit), slice(origin, origin + 7 * unit))
-    alignment = frames.shape[0] - origin - 9 * unit
-    alignment_edge = (slice(alignment, alignment + unit), slice(alignment, alignment + 5 * unit))
-    assert not np.array_equal(centers[finder_center, finder_center], classic[finder_center, finder_center])
-    assert np.array_equal(centers[finder_edge], classic[finder_edge])
-    assert not np.array_equal(frames[finder_edge], centers[finder_edge])
-    assert not np.array_equal(frames[alignment_edge], centers[alignment_edge])
-    assert len(rotations) == 3
+
+
+@pytest.mark.parametrize("background,expected", [("transparent", (30, 60, 90)), ("#243B58", (36, 59, 88))])
+def test_stamp_eyes_use_visible_reference_color_or_explicit_logo_color(engine, background, expected):
+    source = Image.new("RGBA", (512, 512), (255, 110, 45, 0))
+    draw = ImageDraw.Draw(source)
+    draw.rectangle((64, 96, 191, 415), fill=(10, 40, 70, 255))
+    draw.rectangle((192, 96, 447, 415), fill=(50, 80, 110, 128))
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    unit = 12
+    for frame, ball in [("square", "stamp"), ("stamp", "circle"), ("square", "circle")]:
+        entry, = engine.generate("Corner colors", encoded.getvalue(), mode="stamps", version=4, scale=unit, seed=42,
+                                 eye_frame=frame, eye_ball=ball, background_color=background).results
+        with Image.open(io.BytesIO(entry.image)) as image:
+            code, = zxingcpp.read_barcodes(image.convert("RGB"), formats=zxingcpp.BarcodeFormat.QRCode)
+            assert code.bytes == b"Corner colors"
+            rgb = np.rot90(np.asarray(image.convert("RGB")), code.orientation // 90)
+            for top, left, span in [(4, 4, 7), (4, 30, 7), (30, 4, 7), (28, 28, 5)]:
+                eye = rgb[top * unit:(top + span) * unit, left * unit:(left + span) * unit]
+                mid = len(eye) // 2
+                assert np.all(eye[unit + unit // 2, mid] == 255)
+                assert np.array_equal(eye[unit // 2, mid], expected) == (frame != "stamp")
+                assert np.array_equal(eye[mid, mid], expected) == (ball != "stamp")
+
+
+@pytest.mark.parametrize("field", ["eye_frame", "eye_ball"])
+def test_stamp_eye_choices_use_the_mosaic_shape_catalog(engine, reference_png, field):
+    for value in engine.styles(field):
+        if value == "follow-body":
+            with pytest.raises(OpenQRError, match="style"):
+                engine.generate("Stamps", reference_png, mode="stamps", version=6, **{field: value})
+        else:
+            entry, = engine.generate("Stamps", reference_png, mode="stamps", version=6, scale=9, seed=42,
+                                     stamp_center=False, **{field: value}).results
+            decode_frames(entry.image, entry.payload)
+
+
+@pytest.mark.parametrize("frame, ball", [("dots", "stamp"), ("leaf", "diamond"), ("scalloped", "cross"), ("rounded-dots", "diamond")])
+@pytest.mark.parametrize("centered", [True, False])
+def test_decorative_stamp_eyes_scan_at_gallery_size(engine, frame, ball, centered):
+    source = Image.new("RGBA", (512, 512))
+    draw = ImageDraw.Draw(source)
+    draw.ellipse((208, 14, 319, 157), fill=(137, 77, 46))
+    draw.rounded_rectangle((96, 141, 415, 495), radius=65, fill=(31, 42, 61))
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    payload = b"https://www.example.com/portrait"
+    entry, = engine.generate(payload, encoded.getvalue(), mode="stamps", version=9, scale=3, seed=42,
+                             eye_frame=frame, eye_ball=ball, stamp_center=centered).results
+    assert (entry.artwork_fraction > 0) == centered
+    with Image.open(io.BytesIO(entry.preview)) as image:
+        code, = zxingcpp.read_barcodes(image.convert("RGB"), formats=zxingcpp.BarcodeFormat.QRCode)
+        assert code.bytes == payload
 
 
 @pytest.mark.parametrize("alpha", [0, 255])
@@ -436,6 +470,30 @@ def test_center_stamp_fits_the_visible_outline_across_an_alignment_pattern(engin
         assert np.any(shoulders[:, -width // 3:] < 120)
 
 
+@pytest.mark.parametrize("width,height", [(56, 480), (480, 56), (72, 192)])
+def test_clean_center_tracks_the_selected_crop_even_across_timing_patterns(engine, width, height):
+    source = Image.new("RGBA", (512, 512))
+    color = (243, 139, 65)
+    ImageDraw.Draw(source).rectangle((12, 16, 11 + width, 15 + height), fill=color)
+    encoded = io.BytesIO()
+    source.save(encoded, format="PNG")
+    unit = 12
+    entry, = engine.generate("Tall or wide", encoded.getvalue(), mode="stamps", version=12,
+                             seed=42, scale=unit).results
+    assert entry.artwork_fraction == pytest.approx(max(width, height) / 512)
+    decode_frames(entry.image, entry.payload)
+    decode_frames(entry.preview, entry.payload)
+    with Image.open(io.BytesIO(entry.image)) as image:
+        rgb = np.asarray(image.convert("RGB"))
+        extent = image.width - 8 * unit
+        y, x = np.where(np.all(rgb == color, axis=2))
+        assert abs(x.min() + x.max() + 1 - image.width) <= 2
+        assert abs(y.min() + y.max() + 1 - image.height) <= 2
+        assert abs(x.max() - x.min() + 1 - extent * width / 512) <= 3
+        assert abs(y.max() - y.min() + 1 - extent * height / 512) <= 3
+        assert np.all(rgb[y.min():y.max() + 1, x.min():x.max() + 1] == color)
+
+
 @pytest.mark.parametrize("size", [(240, 75), (75, 240)])
 def test_long_stamps_keep_their_proportions_and_scannable_corners(engine, size):
     color = (35, 145, 205)
@@ -445,7 +503,7 @@ def test_long_stamps_keep_their_proportions_and_scannable_corners(engine, size):
     source.save(encoded, format="PNG")
     for centered in (True, False):
         entry, = engine.generate("https://openqr.my/hello", encoded.getvalue(), mode="stamps", version=4, scale=18,
-                                 seed=42, stamp_rotation="full", stamp_center=centered).results
+                                 seed=42, stamp_center=centered).results
         decode_frames(entry.image, entry.payload)
         decode_frames(entry.preview, entry.payload)
         if centered:
@@ -458,9 +516,27 @@ def test_long_stamps_keep_their_proportions_and_scannable_corners(engine, size):
 
 def test_required_center_never_falls_back_to_a_plain_layout(engine, reference_png):
     options = dict(mode="stamps", version=1, seed=42, error_correction="L", recovery_margin=2)
+    centered, = engine.generate("QR", reference_png, **options).results
+    assert centered.artwork_fraction > 0
+    assert centered.block_errors[0] + options["recovery_margin"] <= centered.block_capacities[0]
+    decode_frames(centered.image, centered.payload)
+
+    payload = "https://a.co"
     with pytest.raises(OpenQRError, match="center"):
-        engine.generate("QR", reference_png, **options)
-    entry, = engine.generate("QR", reference_png, **options, stamp_center=False).results
+        engine.generate(payload, reference_png, **options)
+    entry, = engine.generate(payload, reference_png, **options, stamp_center=False).results
+    assert entry.artwork_fraction == 0
+    decode_frames(entry.image, entry.payload)
+
+
+def test_stamp_eyes_report_invisible_colors_without_recoloring_the_logo(engine, reference_png):
+    with pytest.raises(OpenQRError, match="too light"):
+        engine.generate("Stamps", reference_png, mode="stamps", version=4, eye_frame="rounded", background_color="#fff")
+    white = io.BytesIO()
+    Image.new("RGB", (32, 32), "white").save(white, format="PNG")
+    with pytest.raises(OpenQRError, match="too light"):
+        engine.generate("Stamps", white.getvalue(), mode="stamps", version=4, eye_ball="circle")
+    entry, = engine.generate("Stamps", white.getvalue(), mode="stamps", version=4, seed=42).results
     decode_frames(entry.image, entry.payload)
 
 
@@ -483,7 +559,7 @@ def test_stamp_seed_replays_the_verified_layout_after_retries(engine, centered):
 
 def test_rotated_stamp_preview_keeps_the_payload(engine):
     source = (Path(__file__).parent / "fixtures" / "lego.ico").read_bytes()
-    entry, = engine.generate("https://openqr.my/hello", source, mode="stamps", stamp_rotation="full",
+    entry, = engine.generate("https://openqr.my/hello", source, mode="stamps",
                              version=7, scale=12, seed=14301676).results
     decode_frames(entry.image, entry.payload)
     decode_frames(entry.preview, entry.payload)
@@ -495,7 +571,7 @@ def test_small_stamp_uses_the_visible_pixels_of_a_padded_icon(engine):
     ImageDraw.Draw(icon).rectangle((0, 0, 2, 2), fill=color)
     encoded = io.BytesIO()
     icon.save(encoded, format="PNG")
-    options = dict(mode="stamps", stamp_corners="centers", stamp_rotation="full", version=4, seed=42)
+    options = dict(mode="stamps", eye_frame="rounded", version=4, seed=42)
     batch = engine.generate("My stamp", encoded.getvalue(), scale=3, stamp_center=False, **options)
     entry, = batch.results
     decode_frames(entry.preview, entry.payload)
@@ -552,7 +628,7 @@ def test_hollow_stamps_scan_without_filling_the_uploaded_logo(engine, scale):
     ImageDraw.Draw(source).ellipse((0, 0, 159, 159), outline=(0, 105, 36, 255), width=26)
     encoded = io.BytesIO()
     source.save(encoded, format="PNG")
-    entry, = engine.generate("QR", encoded.getvalue(), mode="stamps", version=4, seed=42, scale=scale, stamp_rotation="full").results
+    entry, = engine.generate("QR", encoded.getvalue(), mode="stamps", version=4, seed=42, scale=scale).results
     decode_frames(entry.image, entry.payload)
     assert entry.artwork_fraction > 0
     with Image.open(io.BytesIO(entry.image)) as image:
@@ -562,10 +638,10 @@ def test_hollow_stamps_scan_without_filling_the_uploaded_logo(engine, scale):
         assert np.all(ink[:, 1] > ink[:, 0])
 
 
-def test_upright_stamps_with_a_light_background_decode_with_local_thresholds(engine):
+def test_stamps_with_a_light_background_decode_with_local_thresholds(engine):
     source = (Path(__file__).parent / "fixtures" / "playstation.jpg").read_bytes()
     payload = b"https://openqr.my/hello"
-    entry, = engine.generate(payload, source, mode="stamps", version=3, seed=2577603051, scale=12, stamp_rotation="upright").results
+    entry, = engine.generate(payload, source, mode="stamps", version=3, seed=2577603051, scale=12).results
     with Image.open(io.BytesIO(entry.image)) as image:
         codes = zxingcpp.read_barcodes(image.convert("RGB"), formats=zxingcpp.BarcodeFormat.QRCode)
         assert any(code.bytes == payload for code in codes)

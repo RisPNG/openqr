@@ -19,8 +19,8 @@ public final class Smoke {
         design.stamps = true;
         design.version = 4;
         design.scale = 6;
-        design.stampCorners = "centers";
-        design.stampRotation = "full";
+        design.eyeFrame = "rounded";
+        design.eyeBall = "stamp";
         design.stampCenter = false;
         var stamps = engine.generate(payload, entry.image(), design).results().getFirst();
         if (stamps.picture() || stamps.svg() != null || stamps.verifiedFrames() != 1 || stamps.artworkFraction() != 0 || !Arrays.equals(payload, stamps.payload()))

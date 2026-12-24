@@ -16,7 +16,7 @@ defmodule OpenQR.EngineTest do
     assert {:ok, %{results: [plain]}} =
              OpenQR.Engine.generate(
                "Stamps",
-               options ++ [stamp_center: false, stamp_corners: :classic, stamp_rotation: :upright]
+               options ++ [stamp_center: false, eye_frame: "leaf", eye_ball: "circle"]
              )
 
     assert plain.artwork_fraction == 0

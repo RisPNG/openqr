@@ -57,8 +57,8 @@ func TestStamps(t *testing.T) {
 		t.Fatal(err)
 	}
 	options.Mode = Stamps
-	options.StampCorners = "centers"
-	options.StampRotation = "full"
+	options.EyeFrame = "rounded"
+	options.EyeBall = "stamp"
 	options.StampCenter = false
 	batch, err := Generate(payload, source.Results[0].Image, nil, &options)
 	if err != nil {

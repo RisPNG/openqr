@@ -11,6 +11,7 @@
 #include <cmath>
 #include <complex>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -432,13 +433,14 @@ std::vector<MosaicDesign> design_mosaics(const QrCode& qr, const MosaicReference
 
 namespace {
 
+constexpr double stamp_core = 1. / 6;
+
 struct StampFootprint {
     std::vector<std::pair<int, int>> cells, fringe;
 };
 
 StampFootprint project_stamp(const Image& image, const StampReference& reference, const Stamp& stamp) {
-    constexpr double core = .18;
-    constexpr std::array probes{-.45, -core, 0., core, .45};
+    constexpr std::array probes{-.45, -stamp_core, 0., stamp_core, .45};
     const int width = reference.width, height = reference.height;
     const int side = std::max(width, height);
     const int radius = static_cast<int>(std::ceil(std::hypot(width, height) * stamp.width / (2 * side) + .5));
@@ -449,8 +451,8 @@ StampFootprint project_stamp(const Image& image, const StampReference& reference
         for (int x = -radius; x <= radius; ++x) {
             const double u = width * .5 + (x - stamp.x) * dx + (y - stamp.y) * dy;
             const double v = height * .5 + (y - stamp.y) * dx - (x - stamp.x) * dy;
-            int covered = 0, solid = 0;
-            bool middle = false, edge = false;
+            int solid = 0;
+            bool edge = false;
             for (double j : probes) {
                 for (double i : probes) {
                     const int px = static_cast<int>(std::floor(u + i * dx + j * dy));
@@ -458,18 +460,17 @@ StampFootprint project_stamp(const Image& image, const StampReference& reference
                     if (px < 0 || py < 0 || px >= width || py >= height) continue;
                     const auto alpha = image.pixels[((reference.top + py) * image.width + reference.left + px) * 4 + 3];
                     if (alpha < 100) continue;
-                    if (std::abs(i) > core || std::abs(j) > core) {
+                    if (std::abs(i) > stamp_core || std::abs(j) > stamp_core) {
                         edge = true;
                         continue;
                     }
-                    ++covered;
-                    if (alpha >= 210) ++solid;
-                    if (!i && !j) middle = true;
+                    if (alpha < 210) return {};
+                    ++solid;
                 }
             }
-            if (middle && solid == covered && solid >= 7) footprint.cells.emplace_back(x, y);
-            else if (middle || covered >= 3) return {};
-            else if (edge || covered) footprint.fringe.emplace_back(x, y);
+            if (solid == 9) footprint.cells.emplace_back(x, y);
+            else if (solid) return {};
+            else if (edge) footprint.fringe.emplace_back(x, y);
         }
     }
     return footprint;
@@ -477,9 +478,9 @@ StampFootprint project_stamp(const Image& image, const StampReference& reference
 
 }
 
-StampReference prepare_stamp_reference(const Image& image, double max_angle) {
+StampReference prepare_stamp_reference(const Image& image) {
     StampReference reference{};
-    reference.max_angle = max_angle;
+    reference.canvas = std::max(image.width, image.height);
     reference.left = image.width;
     reference.top = image.height;
     int right = 0, bottom = 0;
@@ -505,11 +506,15 @@ StampReference prepare_stamp_reference(const Image& image, double max_angle) {
     reference.origin_y = mass_y / area - reference.top;
     reference.density = area / (255. * side * side);
 
+    reference.dark.resize(width * height);
     std::vector<std::uint8_t> transparent(width * height);
     std::vector<int> exterior;
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            if (image.pixels[((y + reference.top) * image.width + x + reference.left) * 4 + 3]) continue;
+            const auto* pixel = image.pixels.data() + ((y + reference.top) * image.width + x + reference.left) * 4;
+            const int light = (77 * pixel[0] + 150 * pixel[1] + 29 * pixel[2]) / 256;
+            reference.dark[y * width + x] = (255 - light) * pixel[3] >= 128 * 255;
+            if (pixel[3]) continue;
             if (!x || !y || x == width - 1 || y == height - 1)
                 exterior.push_back(y * width + x);
             else transparent[y * width + x] = 1;
@@ -534,14 +539,14 @@ StampReference prepare_stamp_reference(const Image& image, double max_angle) {
         }
     }
 
-    const int turns = max_angle > 0 ? 12 : 0;
+    constexpr int turns = 12;
     for (int quarters = StampReference::max_span * 4; quarters >= 7; --quarters) {
         std::map<std::vector<std::pair<int, int>>, std::size_t> patterns;
         const double span = quarters * .25;
         for (int turn = -turns; turn <= turns; ++turn) {
-            const double angle = turns ? max_angle * turn / turns : 0.;
-            for (double cy : {0., .5}) {
-                for (double cx : {0., .5}) {
+            const double angle = std::numbers::pi * turn / turns;
+            for (double cy : {0., .25, .5, .75}) {
+                for (double cx : {0., .25, .5, .75}) {
                     auto [cells, fringe] = project_stamp(image, reference, {cx, cy, span, angle, true});
                     if (cells.size() < 2) continue;
                     const auto [first_x, first_y] = cells.front();
@@ -564,70 +569,105 @@ StampReference prepare_stamp_reference(const Image& image, double max_angle) {
     return reference;
 }
 
-StampCenter fit_stamp_center(const QrCode& qr, const StampReference& reference, int recovery_margin, int max_extent) {
-    constexpr double clearance = .625;
-    const int size = qr.size;
-    const int middle = size / 2;
+std::vector<StampCenter> fit_stamp_centers(std::span<const QrCode> masks, const StampReference& reference,
+                                           int recovery_margin, double max_extent) {
+    const auto& qr = masks.front();
+    const int size = qr.size, middle = size / 2;
     const int width = reference.width, height = reference.height;
+    const int longest = std::max(width, height);
+    const double target = double(size) * longest / reference.canvas;
     const auto positions = codeword_positions(qr);
     std::vector<int> word_at(size * size, -1);
     for (int word = 0; word < static_cast<int>(positions.size()); ++word)
         for (int index : positions[word]) word_at[index] = word;
 
-    StampCenter center;
-    center.reserved.resize(size * size);
-    center.block_errors.resize(qr.block_capacities.size());
-    std::vector<int> touched(positions.size());
+    struct Placement {
+        int turn;
+        std::size_t mask;
+        std::vector<int> errors;
+        std::vector<int> touched;
+    };
+    std::vector<StampCenter> centers(masks.size());
+    std::vector<Placement> placements;
+    for (int turn = 0; turn < 4; ++turn)
+        for (std::size_t mask = 0; mask < masks.size(); ++mask)
+            placements.push_back({turn, mask, std::vector<int>(qr.block_capacities.size()), std::vector<int>(positions.size(), -1)});
+
+    std::vector<Placement*> active;
+    std::vector<std::array<int, 4>> footprint;
     const auto& coverage = reference.coverage;
-    for (int quarters = 4 * max_extent; quarters >= 10; --quarters) {
-        const double scale = quarters * .25 / std::max(width, height);
-        const int rows = std::min(middle, static_cast<int>(height * scale * .5 + clearance));
-        const int columns = std::min(middle, static_cast<int>(width * scale * .5 + clearance));
-        std::ranges::fill(center.reserved, 0);
-        std::ranges::fill(center.block_errors, 0);
-        bool fits = true;
-        for (int y = -rows; y <= rows && fits; ++y) {
-            const int top = std::max(0, static_cast<int>(std::floor(height * .5 + (y - clearance) / scale)));
-            const int bottom = std::min(height, static_cast<int>(std::ceil(height * .5 + (y + clearance) / scale)));
-            for (int x = -columns; x <= columns; ++x) {
-                const int left = std::max(0, static_cast<int>(std::floor(width * .5 + (x - clearance) / scale)));
-                const int right = std::min(width, static_cast<int>(std::ceil(width * .5 + (x + clearance) / scale)));
+    const double start = std::min(target, max_extent);
+    for (int step = 0; start - step * .25 >= std::min(2.5, target); ++step) {
+        const double scale = (start - step * .25) / longest;
+        const int rows = std::min(middle, static_cast<int>(height * scale * .5 + stamp_core));
+        const int columns = std::min(middle, static_cast<int>(width * scale * .5 + stamp_core));
+        active.clear();
+        for (auto& placement : placements) {
+            std::ranges::fill(placement.errors, 0);
+            active.push_back(&placement);
+        }
+        footprint.clear();
+        for (int y = -rows; y <= rows && !active.empty(); ++y) {
+            const int top = std::max(0, static_cast<int>(std::floor(height * .5 + (y - stamp_core) / scale)));
+            const int bottom = std::min(height, static_cast<int>(std::ceil(height * .5 + (y + stamp_core) / scale)));
+            const int py = static_cast<int>(std::floor(height * .5 + y / scale));
+            for (int x = -columns; x <= columns && !active.empty(); ++x) {
+                const int left = std::max(0, static_cast<int>(std::floor(width * .5 + (x - stamp_core) / scale)));
+                const int right = std::min(width, static_cast<int>(std::ceil(width * .5 + (x + stamp_core) / scale)));
                 const int ink = coverage[bottom * (width + 1) + right] - coverage[bottom * (width + 1) + left]
                               - coverage[top * (width + 1) + right] + coverage[top * (width + 1) + left];
                 if (!ink) continue;
-                const int index = (middle + y) * size + middle + x;
-                center.reserved[index] = 1;
-                const int word = word_at[index];
-                if (word < 0) {
-                    if (qr.roles[index] == ModuleRole::remainder) continue;
-                    if (qr.roles[index] == ModuleRole::alignment &&
-                        std::max(std::abs(x), std::abs(y)) <= middle - 9) continue;
-                    fits = false;
-                    break;
-                }
-                if (touched[word] == quarters) continue;
-                touched[word] = quarters;
-                const int block = qr.codeword_blocks[word];
-                if (++center.block_errors[block] > qr.block_capacities[block] - recovery_margin) {
-                    fits = false;
-                    break;
-                }
+                const int px = static_cast<int>(std::floor(width * .5 + x / scale));
+                const bool dark = px >= 0 && px < width && py >= 0 && py < height && reference.dark[py * width + px];
+                const int origin = size * size / 2;
+                const std::array indices{origin + y * size + x, origin + x * size - y,
+                                         origin - y * size - x, origin - x * size + y};
+                footprint.push_back(indices);
+                std::erase_if(active, [&](Placement* placement) {
+                    const int index = indices[placement->turn];
+                    const int word = word_at[index];
+                    if (word < 0) {
+                        const auto role = qr.roles[index];
+                        return role != ModuleRole::remainder && role != ModuleRole::alignment && role != ModuleRole::timing;
+                    }
+                    if (placement->touched[word] == step || bool(masks[placement->mask].matrix[index]) == dark) return false;
+                    placement->touched[word] = step;
+                    const int block = qr.codeword_blocks[word];
+                    return ++placement->errors[block] > qr.block_capacities[block] - recovery_margin;
+                });
             }
         }
-        if (fits) {
+        if (active.empty()) continue;
+        for (const auto* placement : active) {
+            auto& center = centers[placement->mask];
+            if (center.width && std::accumulate(center.block_errors.begin(), center.block_errors.end(), 0) <=
+                                std::accumulate(placement->errors.begin(), placement->errors.end(), 0)) continue;
             center.width = width * scale;
             center.height = height * scale;
-            return center;
+            center.rotation = placement->turn * 90;
+            center.reserved.assign(size * size, std::uint8_t{0});
+            for (const auto& indices : footprint) center.reserved[indices[placement->turn]] = 1;
+            center.block_errors = placement->errors;
         }
+        break;
     }
-    return {};
+    return centers;
+}
+
+std::vector<std::int32_t> stamp_errors(const QrCode& qr, std::span<const std::uint8_t> scanned) {
+    const auto positions = codeword_positions(qr);
+    std::vector<std::int32_t> errors(qr.block_capacities.size());
+    for (std::size_t word = 0; word < positions.size(); ++word)
+        if (std::ranges::any_of(positions[word], [&](int index) { return qr.matrix[index] != scanned[index]; }))
+            ++errors[qr.codeword_blocks[word]];
+    return errors;
 }
 
 StampDesign design_stamps(const QrCode& qr, const StampReference& reference, const StampCenter& center,
                           const MosaicDesign* mosaic, const MosaicReference* target, std::uint32_t seed, int round) {
     StampDesign design;
     const int size = qr.size;
-    if (mosaic) design.rotation = mosaic->rotation;
+    design.rotation = mosaic ? mosaic->rotation : center.rotation;
     const auto& matrix = mosaic ? mosaic->matrix : qr.matrix;
     enum Space : std::uint8_t { open, fringe, occupied };
     std::vector<Space> space(size * size);
@@ -679,7 +719,7 @@ StampDesign design_stamps(const QrCode& qr, const StampReference& reference, con
         const bool tight = space[index] == fringe || !x || !y || x == size - 1 || y == size - 1 ||
                            space[index - size] == occupied || space[index + size] == occupied ||
                            space[index - 1] == occupied || space[index + 1] == occupied;
-        const double angle = (rng.random() * 2 - 1) * reference.max_angle;
+        const double angle = (rng.random() * 2 - 1) * std::numbers::pi;
         const double width = tight || (target && !target->target[index]) ? .62 + rng.random() * .16 :
                              target ? 1. + rng.random() * .22 : .62 + rng.random() * .55;
         design.body.push_back({x + .5, y + .5, width, angle, false});

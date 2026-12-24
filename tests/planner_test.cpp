@@ -138,11 +138,11 @@ int main() {
             }
         }
         const openqr::Image square{16, 16, std::vector<std::uint8_t>(16 * 16 * 4, 255)};
-        const auto stamp_reference = openqr::prepare_stamp_reference(square, .55);
+        const auto stamp_reference = openqr::prepare_stamp_reference(square);
         for (int version = 1; version <= 40; ++version) {
             const auto code = openqr::encode_qr(bytes("QR"), version, 'H');
             const int size = code.size;
-            const auto center = openqr::fit_stamp_center(code, stamp_reference, 2, size);
+            const auto center = openqr::fit_stamp_centers(std::span{&code, 1}, stamp_reference, 2, size).front();
             require(center.width > 0 && center.width == center.height, "The square reference should fit in an H-level code");
             require(center.reserved[size * size / 2], "The image must remain centered even over an alignment pattern");
             for (std::size_t block = 0; block < center.block_errors.size(); ++block)
@@ -150,9 +150,10 @@ int main() {
 
             const auto stamps = openqr::design_stamps(code, stamp_reference, center, nullptr, nullptr, 42, 0);
             std::vector<int> coverage(code.matrix.size());
-            bool small = false, large = false;
+            bool small = false, large = false, left = false, right = false;
             for (const auto& stamp : stamps.body) {
-                require(std::abs(stamp.angle) <= .55, "Stamp rotation exceeded the requested range");
+                left |= stamp.angle < -2.;
+                right |= stamp.angle > 2.;
                 small |= stamp.width < .8;
                 large |= stamp.width > 1.5;
                 const double c = std::cos(stamp.angle), s = std::sin(stamp.angle);
@@ -165,9 +166,11 @@ int main() {
                 }
             }
             require(small && large, "A layout should mix single-module and larger stamps");
+            require(left && right, "Stamps should rotate in all directions");
             for (int index = 0; index < size * size; ++index) {
                 const bool writable = code.roles[index] == openqr::ModuleRole::data || code.roles[index] == openqr::ModuleRole::remainder;
-                require(!center.reserved[index] || writable || code.roles[index] == openqr::ModuleRole::alignment,
+                require(!center.reserved[index] || writable || code.roles[index] == openqr::ModuleRole::alignment ||
+                        code.roles[index] == openqr::ModuleRole::timing,
                         "The center would cover a protected function pattern");
                 require(coverage[index] == (writable && !center.reserved[index] && code.matrix[index]),
                         "Stamps must cover each remaining dark data module exactly once");

@@ -41,7 +41,7 @@ const char* openqr_version(void) { return OPENQR_VERSION; }
 void openqr_options_init(openqr_options* options) {
     if (!options) return;
     *options = {sizeof(openqr_options), OPENQR_ABI_VERSION, 0, 12, 2, 0,
-                OPENQR_COLOR, OPENQR_MOSAIC, 1, 1, 0, "rounded", "rounded-dots", "dots"};
+                OPENQR_COLOR, OPENQR_MOSAIC, 1, 1, 0, "rounded", "", ""};
 }
 
 void openqr_request_init(openqr_request* request) {

@@ -48,7 +48,11 @@ FetchContent_Declare(openqr_gif
   URL https://codeload.github.com/TheAssemblyArmada/giflib/tar.gz/1c1b13edef9cfece92c388c37a25d22c07c3cef7
   URL_HASH SHA256=2cc5fe4eeffb75fe094f72b71b8fafdd9d1daaea66bab7c18f2442ac2a76121c
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(openqr_gif)
+block()
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+  FetchContent_MakeAvailable(openqr_gif)
+endblock()
+FetchContent_GetProperties(openqr_gif)
 
 set(openqr_jpeg_prefix "${CMAKE_BINARY_DIR}/_deps/jpeg")
 if(MSVC)
