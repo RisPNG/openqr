@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(OpenQR VERSION 0.4.1 LANGUAGES C CXX)
+project(OpenQR VERSION 0.4.2 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -111,14 +111,15 @@ write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/OpenQRConfigVersion
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/OpenQRConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/OpenQRConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/OpenQR COMPONENT OpenQR)
-install(FILES README.md THIRD_PARTY.md DESTINATION share/openqr COMPONENT OpenQR)
+install(FILES README.md LICENSE THIRD_PARTY.md DESTINATION share/openqr COMPONENT OpenQR)
 install(FILES dev/README.md DESTINATION share/openqr/dev COMPONENT OpenQR)
 install(FILES "${OpenQR_BUILD_ID_FILE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/openqr
     COMPONENT OpenQR)
 install(DIRECTORY bindings/ DESTINATION share/openqr/bindings COMPONENT OpenQR
     PATTERN "_build" EXCLUDE PATTERN "target" EXCLUDE PATTERN "priv" EXCLUDE
     PATTERN "bin" EXCLUDE PATTERN "obj" EXCLUDE PATTERN "__pycache__" EXCLUDE)
-install(FILES "${zxing_SOURCE_DIR}/LICENSE" DESTINATION share/openqr/licenses/zxing COMPONENT OpenQR)
+install(FILES "${zxing_SOURCE_DIR}/LICENSE" third_party/LICENSE.libzueci
+    DESTINATION share/openqr/licenses/zxing COMPONENT OpenQR)
 install(FILES "${blend2d_SOURCE_DIR}/LICENSE.md" DESTINATION share/openqr/licenses/blend2d COMPONENT OpenQR)
 install(FILES third_party/LICENSE.qrcodegen DESTINATION share/openqr/licenses/qrcodegen COMPONENT OpenQR)
 install(FILES third_party/LICENSE.numpy-random third_party/LICENSE.pocketfft
