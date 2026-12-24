@@ -682,6 +682,13 @@ def test_beaded_picture_eyes_scan_with_a_dense_version_three_url(engine, scale):
     decode_frames(entry.preview, payload)
 
 
+def test_small_picture_preview_keeps_alignment_patterns_readable_over_artwork(engine, reference_png):
+    payload = b"https://www.example.com/watch?v=Km75CPnnrQn"
+    entry, = engine.generate(payload, reference_png, mode="picture", version=7, scale=3, seed=42,
+                             eye_frame="rounded-top-left", eye_ball="circle").results
+    decode_frames(entry.preview, payload)
+
+
 @pytest.mark.parametrize("version,scale", [(1, 12), (3, 12), (9, 3), (40, 3)])
 def test_picture_without_artwork_keeps_vector_eyes_and_verified_previews(engine, version, scale):
     payload = b"QR"
@@ -710,6 +717,7 @@ def test_monochrome_picture_keeps_black_eyes_and_grayscale_artwork(engine, refer
     assert not rgb[54, 54].any()
     assert not rgb[90, 90].any()
     assert (rgb[66, 66] == 255).all()
+    assert 0 < rgb[354, 354, 0] < 255
 
 
 @pytest.mark.parametrize("field", ["eye_frame", "eye_ball"])
@@ -740,8 +748,8 @@ def test_picture_shapes_change_only_the_selected_eye_part(engine, reference_png,
 @pytest.mark.parametrize("background", ["transparent", "#253058"])
 def test_picture_eyes_follow_local_artwork_and_leave_clear_areas_neutral(engine, background):
     source = Image.new("RGBA", (512, 512))
-    source.paste((182, 44, 36, 255), (0, 0, 128, 128))
-    source.paste((35, 150, 45, 255), (384, 0, 512, 128))
+    source.paste((182, 44, 36, 255), (0, 0, 256, 128))
+    source.paste((35, 150, 45, 255), (256, 0, 512, 128))
     source.paste((55, 72, 182, 255), (384, 384, 512, 512))
     data = io.BytesIO()
     source.save(data, format="PNG")
@@ -756,6 +764,12 @@ def test_picture_eyes_follow_local_artwork_and_leave_clear_areas_neutral(engine,
         offset = 2 if y == 44 else 3
         for pixel in (modules[y, x], modules[y + offset, x + offset]):
             assert np.argmax(pixel) == channel and np.ptp(pixel) > 30
+    for x, edge, channel in [(25, 24, 0), (27, 28, 1)]:
+        inside = modules[6, x]
+        assert np.argmax(inside) == channel and np.ptp(inside) > 30
+        assert inside.mean() > modules[6, edge].mean()
+    assert (modules[1, 1] == 255).all()
+    assert (modules[25, 25] == 255).all()
     neutral = modules[49, 3]
     np.testing.assert_array_equal(neutral, [166, 166, 166])
     np.testing.assert_array_equal(modules[46, 0], neutral)
@@ -767,6 +781,7 @@ def test_animated_picture_eyes_track_each_frame_and_keep_timing(engine):
     for color in ((180, 50, 40), (35, 60, 170)):
         frame = Image.new("RGB", (128, 128), "white")
         frame.paste(color, (0, 0, 40, 40))
+        frame.paste(color, (48, 48, 80, 80))
         frames.append(frame)
     data = io.BytesIO()
     frames[0].save(data, format="GIF", save_all=True, append_images=frames[1:], duration=[90, 170], loop=3)
@@ -777,10 +792,13 @@ def test_animated_picture_eyes_track_each_frame_and_keep_timing(engine):
     for encoded in (entry.image, entry.preview):
         assert decode_frames(encoded, payload) == ([90, 170], 3)
         with Image.open(io.BytesIO(encoded)) as image:
-            center = int(7.5 * image.width / 57)
+            finder_center = int(7.5 * image.width / 57)
+            alignment_gap = int(27.5 * image.width / 57)
             for frame, channel in zip(ImageSequence.Iterator(image), (0, 2), strict=True):
-                rgb = frame.convert("RGB").getpixel((center, center))
-                assert np.argmax(rgb) == channel and max(rgb) - min(rgb) > 30
+                pixels = frame.convert("RGB")
+                for position in (finder_center, alignment_gap):
+                    rgb = pixels.getpixel((position, position))
+                    assert np.argmax(rgb) == channel and max(rgb) - min(rgb) > 30
 
 
 @pytest.mark.parametrize("image_format", ["PNG", "JPEG", "WEBP"])

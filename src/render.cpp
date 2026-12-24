@@ -507,10 +507,15 @@ std::string MosaicScene::svg() const {
     return svg.str();
 }
 
-PictureRenderer::PictureRenderer(const Animation& reference, int size, int scale, std::string_view frame,
-                                 std::string_view ball) : scale_(scale) {
-    for (const auto& source : reference.frames)
-        frames_.push_back(resize_image(source.image, size * 3, size * 3));
+PictureRenderer::PictureRenderer(const Animation& artwork, const Animation* foreground, int size, int scale,
+                                 std::string_view frame, std::string_view ball) : scale_(scale) {
+    for (std::size_t i = 0; i < artwork.frames.size(); ++i) {
+        auto& image = frames_.emplace_back(resize_image(artwork.frames[i].image, size * 3, size * 3));
+        if (foreground) {
+            const auto source = resize_image(foreground->frames[i].image, image.width, image.height);
+            for (std::size_t a = 3; a < image.pixels.size(); a += 4) image.pixels[a] = source.pixels[a];
+        }
+    }
     const auto patterns = eye_patterns(frame, ball, {});
     for (int n : {5, 7}) {
         const int side = n * scale;
@@ -551,11 +556,19 @@ Image PictureRenderer::render(const QrCode& qr, std::size_t frame, std::span<con
                 for (int y = 0; y < width; ++y) {
                     for (int x = 0; x < width; ++x) {
                         const unsigned alpha = mask[y * width + x];
-                        if (!alpha) continue;
-                        const auto offset = (frame * qr.roles.size() + module + y / scale_ * qr.size + x / scale_) * 3;
+                        const int sx = column * 3 + x / factor, sy = row * 3 + y / factor;
+                        const auto* pixel = artwork.pixels.data() + (sy * interior + sx) * 4;
+                        int opacity = 0;
+                        if (role == ModuleRole::alignment) {
+                            opacity = pixel[3];
+                            if (x >= scale_ && y >= scale_ && x < width - scale_ && y < width - scale_)
+                                opacity = scale_ == 3 ? opacity / 2 : opacity * 2 / 3;
+                        }
+                        const auto offset = (frame * qr.roles.size() + sy / 3 * qr.size + sx / 3) * 3;
                         for (int c = 0; c < 3; ++c) {
                             const auto ink = colors.empty() ? 0 : colors[offset + c];
-                            target[(y * side + x) * 4 + c] = static_cast<std::uint8_t>(255 - ((255 - ink) * alpha + 127) / 255);
+                            const int paper = 255 - ((255 - pixel[c]) * opacity + 127) / 255;
+                            target[(y * side + x) * 4 + c] = static_cast<std::uint8_t>((paper * (255 - alpha) + ink * alpha + 127) / 255);
                         }
                     }
                 }
@@ -567,7 +580,7 @@ Image PictureRenderer::render(const QrCode& qr, std::size_t frame, std::span<con
                 auto* line = target + y * factor * side * 4;
                 for (int x = 0; x < 3; ++x) {
                     const auto* pixel = artwork.pixels.data() + ((row * 3 + y) * interior + column * 3 + x) * 4;
-                    const bool keep = protected_module || (x == 1 && y == 1) || !pixel[3];
+                    const bool keep = protected_module || (x == 1 && y == 1);
                     for (int dx = 0; dx < factor; ++dx)
                         for (int channel = 0; channel < 3; ++channel)
                             line[(x * factor + dx) * 4 + channel] = keep ? tone : pixel[channel];

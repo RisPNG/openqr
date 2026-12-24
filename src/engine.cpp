@@ -326,6 +326,8 @@ Batch generate(const openqr_request& request) {
     const bool stamp_center = stamps && !(options.flags & OPENQR_STAMP_NO_CENTER);
     std::optional<StampRenderer> stamp_renderer;
     Animation picture_source;
+    const bool mask_picture_background = request.background.data || (options.background_rgba & 255) ||
+                                         options.brightness != 1 || options.contrast != 1;
     PreparedArtwork artwork;
     auto& reference = artwork.animation;
     if (request.reference.data) {
@@ -341,7 +343,7 @@ Batch generate(const openqr_request& request) {
         artwork = prepare_reference(normalized, backdrop, options.background_rgba, color, options.contrast,
                                     options.brightness, mosaic, stamps);
         batch.reference_preview = encode_png(resize_image(reference.frames.front().image, 256, 256));
-        if (picture && color) picture_source = std::move(normalized);
+        if (picture && (color || mask_picture_background)) picture_source = std::move(normalized);
         if (stamps) {
             auto eye_color = artwork.matte;
             if (!(options.background_rgba & 255) &&
@@ -394,7 +396,8 @@ Batch generate(const openqr_request& request) {
             if (base.block_capacities.empty() || *std::ranges::min_element(base.block_capacities) <= static_cast<int>(options.recovery_margin)) continue;
             fits_content = true;
             if (picture && !reference.frames.empty() && !picture_renderer)
-                picture_renderer.emplace(reference, base.size, static_cast<int>(options.scale), options.eye_frame, options.eye_ball);
+                picture_renderer.emplace(reference, mask_picture_background ? &picture_source : nullptr, base.size,
+                                         static_cast<int>(options.scale), options.eye_frame, options.eye_ball);
             if (picture && color && picture_colors.empty()) picture_colors = picture_eye_colors(base, picture_source);
             double max_extent = base.size;
             std::uint32_t version_seed = batch.seed;
@@ -454,7 +457,9 @@ Batch generate(const openqr_request& request) {
                 const auto original_colors = mosaic && !layouts.empty() ? layouts.front().design->colors : picture_colors;
                 auto colors = original_colors;
                 const bool expose_colors = std::ranges::any_of(original_colors, [](auto value) { return value != 0; });
-                const int first_level = picture && options.scale == 3 && expose_colors ? 15 : 20;
+                int first_level = 20;
+                if (picture && options.scale == 3 && expose_colors)
+                    first_level = picture_renderer && version > 1 ? 10 : 15;
                 for (int level = first_level; level >= 0 && !accepted; level -= picture ? 5 : 1) {
                     if (level != 20 && !expose_colors) break;
                     const double exposure = level / 20.;

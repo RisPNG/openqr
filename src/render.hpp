@@ -33,7 +33,8 @@ private:
 
 class PictureRenderer {
 public:
-    PictureRenderer(const Animation& reference, int size, int scale, std::string_view frame, std::string_view ball);
+    PictureRenderer(const Animation& artwork, const Animation* foreground, int size, int scale,
+                    std::string_view frame, std::string_view ball);
     Image render(const QrCode& qr, std::size_t frame, std::span<const std::uint8_t> colors) const;
 
 private:

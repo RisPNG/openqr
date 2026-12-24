@@ -89,7 +89,7 @@ Picture places the image beneath the QR pattern. Use `--eye-frame` for the borde
 openqr --payload "https://example.com" --mode picture --reference photo.png --eye-frame rounded --eye-ball circle --output out
 ```
 
-Each part of an eye takes its colour from the image underneath it. Where the image is transparent, the engine uses the same grey as Mosaic with a transparent logo background. The engine can darken the eyes to keep the code readable. With an animated image, the colours follow each frame. The engine checks that the download and preview both scan to the original payload.
+Each part of an eye takes its colour from the image underneath it. Where the image is transparent, the engine uses the same grey as Mosaic with a transparent logo background. The image shows through the smaller alignment patterns. The engine lightens the image between the border and centre of each pattern to keep them distinct. The three large corner patterns keep their white gaps. The engine can darken the eyes to keep the code readable. With an animated image, the colours follow each frame. The engine checks that the download and preview both scan to the original payload.
 
 ### Stamps
 
