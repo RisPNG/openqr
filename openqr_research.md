@@ -285,7 +285,7 @@ The two leading implementation shapes are:
 
 The first can reduce mixed-toolchain integration when the reused components are already C/C++. The second has concrete organisation examples in styled-qr/resvg and generated-binding examples in Xberg/Alef. These are architectural inferences from the inspected graphs. Neither is a measured size, latency, or memory winner.
 
-Do not select Nayuki automatically. Compare encoder foundations on UTF-8/ECI, version/ECC/mask control, segmentation behaviour, authoritative layout metadata, licence terms, and integration cost. Do not import an entire graphics runtime merely to write SVG geometry that the current renderer already constructs.
+Do not select Nayuki automatically. Compare encoder foundations on UTF-8/ECI, version/ECC/mask control, segmentation behaviour, authoritative layout metadata, license terms, and integration cost. Do not import an entire graphics runtime merely to write SVG geometry that the current renderer already constructs.
 
 For a Rust prototype, evaluate Alef against a small handwritten C boundary and host adapters. Its actual backends cover this language set more closely than the inspected UniFFI implementation, but it still needs tests of the generated packages, ABI/version handling, lifetimes, errors, and every requested target. A generator can reduce repetitive interface work without removing ownership or distribution responsibilities.
 
@@ -299,7 +299,7 @@ Compatibility needs separate acceptance criteria for QR correctness, feature par
 
 The focused pass executed small independent shell/PowerShell experiments that reproduced failure masking. It did not execute the third-party workflows or benchmark their native products. The prior 43 targeted branded-qr tests passed in the earlier research phase, covering the selected version/block/verification paths. They were not rerun here and are not a full-suite or six-platform result.
 
-Public source availability and licence artifacts were considered as selection constraints. No combined licence-compatibility decision, code-copy approval, or selected dependency lockfile results from this report. Source file sizes, dependency declarations, and feature flags are not installed binary measurements.
+Public source availability and license artifacts were considered as selection constraints. No combined license-compatibility decision, code-copy approval, or selected dependency lockfile results from this report. Source file sizes, dependency declarations, and feature flags are not installed binary measurements.
 
 No engine implementation, web implementation, Git remote, or database configuration was changed by this research.
 

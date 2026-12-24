@@ -30,7 +30,7 @@ The author approved this repository split before implementation. The current dir
 
 ### Selected architecture and reuse
 
-The author selected the C/C++-centred alternative after the source research. Implementation uses Nayuki encoding with retained semantic layout metadata, ZXing-C++ verification, Blend2D geometry, native codecs, and pocketfft scoring. Source revisions, archive hashes, and retained licence notices identify the adopted components. The research does not establish a complete size or performance winner.
+The author selected the C/C++-centred alternative after the source research. Implementation uses Nayuki encoding with retained semantic layout metadata, ZXing-C++ verification, Blend2D geometry, native codecs, and pocketfft scoring. Source revisions, archive hashes, and retained license notices identify the adopted components. The research does not establish a complete size or performance winner.
 
 ZXing-C++ is the strongest inspected native QR product and distribution reference. CodeGlyphX and styled-qr provide particularly useful per-block artwork models and behavioural tests. Xberg/Alef is the closest inspected shared-core and generated-language-package architecture. pygit2 provides a strong model for testing installed native packages on the requested targets.
 
@@ -72,7 +72,7 @@ Browser, mobile, embedded, additional barcode, minimum platform/runtime, and Lin
 3. **Another managed implementation with native compilation:** Not selected for the primary engine. CodeGlyphX remains a useful artwork and engineering reference. The inspection did not establish a ready native C library and complete foreign package system.
 4. **Independent implementation in each language:** Not favoured in the working hypothesis because algorithm fixes and feature parity would need repeated coordination.
 5. **Worker or HTTP interface as the sole product:** Does not alone establish the intended native dependency contract. It can remain an optional deployment form using the same engine.
-6. **Adopt one inspected project wholesale:** No candidate established the full requested combination. Individual components and engineering patterns remain reusable subject to integration and licence decisions.
+6. **Adopt one inspected project wholesale:** No candidate established the full requested combination. Individual components and engineering patterns remain reusable subject to integration and license decisions.
 
 The C/C++ implementation direction is the author's decision. Remaining assessments describe research findings and open design questions, without inventing rejection reasons or performance results.
 

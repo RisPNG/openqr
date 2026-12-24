@@ -16,7 +16,7 @@ mise exec -- ctest --test-dir build -C Release --output-on-failure
 mise exec -- cmake --install build --config Release --prefix dist --component OpenQR
 ```
 
-The installed SDK contains the shared library, CLI, C header, CMake package, and third-party licence notices. Native dependencies are linked into OpenQR. The platform C/C++ runtime remains a system requirement. A first build downloads the pinned component sources.
+The installed SDK contains the shared library, CLI, C header, CMake package, and third-party license notices. Native dependencies are linked into OpenQR. The platform C/C++ runtime remains a system requirement. A first build downloads the pinned component sources.
 
 The CI matrix builds and executes native tests on Windows, Linux, and macOS for x86_64 and ARM64. A matrix definition alone does not establish passing platform qualification. Local verification results should be reported separately from CI results.
 
