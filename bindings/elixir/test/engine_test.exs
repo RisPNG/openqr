@@ -5,6 +5,31 @@ defmodule OpenQR.EngineTest do
                "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAFCAYAAABmWJ3mAAAAHklEQVR4nGMUMYr6zwAFb84tY4SxmWAMdIBTgnQAAM/bBAZ/BQtiAAAAAElFTkSuQmCC"
              )
 
+  test "renders the selected picture eyes and verifies the preview and download" do
+    options = [mode: :picture, reference: @reference, version: 8, seed: 42]
+    assert {:ok, %{results: [default]}} = OpenQR.Engine.generate("Picture", options)
+
+    assert {:ok, %{results: [^default]}} =
+             OpenQR.Engine.generate(
+               "Picture",
+               options ++ [eye_frame: "dots", eye_ball: "small-dots"]
+             )
+
+    assert {:ok, %{results: [custom]}} =
+             OpenQR.Engine.generate(
+               "Picture",
+               options ++ [eye_frame: "rounded", eye_ball: "circle"]
+             )
+
+    assert custom.mode == :picture
+    assert custom.image != default.image
+    assert custom.preview != default.preview
+
+    for image <- [custom.image, custom.preview] do
+      assert {:ok, %{verified: true}} = OpenQR.Engine.inspect_image(image, "Picture")
+    end
+  end
+
   test "renders and verifies a still reference as stamps" do
     options = [mode: :stamps, reference: @reference, version: 5, seed: 0]
     assert {:ok, %{results: [entry]}} = OpenQR.Engine.generate("Stamps", options)

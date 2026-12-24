@@ -75,6 +75,8 @@ int main(int argc, char** argv) {
                     "  --brightness N            Reference brightness, 0.1..3\n"
                     "  --background-rgba HEX     RRGGBBAA, alpha 00 or ff\n"
                     "  --body STYLE --eye-frame STYLE --eye-ball STYLE\n"
+                    "                            Picture defaults to dots and small-dots\n"
+                    "                            Only Mosaic supports follow-body\n"
                     "                            In Stamps, use stamp (default) or a standard eye shape\n"
                     "  --styles                  Print available style IDs\n"
                     "Results and metadata are written to DIRECTORY. JSON metadata is also printed to stdout.\n";

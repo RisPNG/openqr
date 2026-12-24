@@ -20,6 +20,8 @@ public:
                 std::string_view body_shape = "rounded",
                 std::string_view eye_frame = "rounded-dots",
                 std::string_view eye_ball = "dots");
+    MosaicScene(const QrCode& qr, int scale, std::string_view body_shape, std::string_view eye_frame,
+                std::string_view eye_ball, std::span<const std::uint8_t> ink);
     ~MosaicScene();
     Image rasterize() const;
     std::string svg() const;
@@ -27,6 +29,17 @@ public:
 private:
     struct Geometry;
     std::unique_ptr<Geometry> geometry_;
+};
+
+class PictureRenderer {
+public:
+    PictureRenderer(const Animation& reference, int size, int scale, std::string_view frame, std::string_view ball);
+    Image render(const QrCode& qr, std::size_t frame, std::span<const std::uint8_t> colors) const;
+
+private:
+    int scale_;
+    std::vector<Image> frames_;
+    std::array<std::vector<std::uint8_t>, 2> eyes_;
 };
 
 class StampRenderer {
@@ -45,7 +58,6 @@ private:
 std::span<const Style> body_styles();
 std::span<const Style> eye_frame_styles();
 std::span<const Style> eye_ball_styles();
-Image render_picture(const QrCode& qr, const Image& reference, int scale);
 std::string render_style_preview(std::string_view category, std::string_view key);
 
 }

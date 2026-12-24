@@ -81,6 +81,16 @@ with open("qr.png", "wb") as output:
 File.write!("qr.png", hd(batch.results).image)
 ```
 
+### Picture
+
+Picture places the image beneath the QR pattern. Use `--eye-frame` for the borders of the finder and alignment patterns and `--eye-ball` for their centres. They default to Beaded (`dots`) and Linked dots (`small-dots`). Run `openqr --styles` for the shape IDs. Only Mosaic has a body shape to follow.
+
+```sh
+openqr --payload "https://example.com" --mode picture --reference photo.png --eye-frame rounded --eye-ball circle --output out
+```
+
+Each part of an eye takes its colour from the image underneath it. Where the image is transparent, the engine uses the same grey as Mosaic with a transparent logo background. The engine can darken the eyes to keep the code readable. With an animated image, the colours follow each frame. The engine checks that the download and preview both scan to the original payload.
+
 ### Stamps
 
 The Stamps mode repeats a still image across the dark modules of a QR code. It keeps the uploaded background and any transparency. The engine fits the largest copies first, matching their outlines to groups of dark modules, then uses smaller copies in the gaps. For narrow or hollow shapes, it can overlap copies of the same image within a module to keep the code readable. It adjusts the brightness of the small copies and leaves the large centre image at the requested brightness. The small copies can face any direction. The seed controls their arrangement, sizes and angles.

@@ -110,6 +110,59 @@ std::array<double, 3> oklab(const std::uint8_t* rgb) {
     };
 }
 
+constexpr std::array<double, 3> white{1, 0, 0};
+
+struct InkSample {
+    std::array<std::uint8_t, 3> ink;
+    double distance, match, darkness;
+};
+
+InkSample sample_ink(const std::uint8_t* pixel, const std::uint8_t* original,
+                     const std::array<double, 3>& matte, double visibility) {
+    const auto appearance = oklab(original);
+    const double distance = std::lerp(
+        std::hypot(appearance[0] - white[0], appearance[1], appearance[2]),
+        std::hypot(appearance[0] - matte[0], appearance[1] - matte[1], appearance[2] - matte[2]),
+        visibility);
+    const double difference = std::clamp((distance - .035) / .03, 0., 1.);
+    const double match = 1 - difference * difference * (3 - 2 * difference);
+    std::array<double, 3> color;
+    for (int channel = 0; channel < 3; ++channel) color[channel] = pixel[channel] / 255.0;
+    const double luminance = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114;
+    const double ink_scale = 1 / (1 + 0.65 * luminance);
+    std::array<std::uint8_t, 3> ink;
+    for (int channel = 0; channel < 3; ++channel) {
+        const double art_ink = color[channel] * ink_scale;
+        const double quiet_ink = .65 + .32 * (color[channel] - luminance);
+        ink[channel] = static_cast<std::uint8_t>(std::nearbyint(255 * std::lerp(art_ink, quiet_ink, match)));
+    }
+    const double darkness = std::max(1 - luminance, *std::max_element(color.begin(), color.end()) - *std::min_element(color.begin(), color.end()));
+    return {ink, distance, match, darkness};
+}
+
+}
+
+std::vector<std::uint8_t> picture_eye_colors(const QrCode& qr, const Animation& reference) {
+    if (reference.frames.empty()) {
+        constexpr std::array<std::uint8_t, 3> paper{255, 255, 255};
+        const auto sample = sample_ink(paper.data(), paper.data(), white, 1.);
+        return {sample.ink.begin(), sample.ink.end()};
+    }
+    const auto cells = qr.roles.size();
+    std::vector<std::uint8_t> colors(cells * 3 * reference.frames.size());
+    for (std::size_t i = 0; i < reference.frames.size(); ++i) {
+        const auto pixels = resize_image(reference.frames[i].image, qr.size, qr.size, true);
+        for (std::size_t index = 0; index < cells; ++index) {
+            if (qr.roles[index] != ModuleRole::finder && qr.roles[index] != ModuleRole::alignment) continue;
+            const auto* pixel = pixels.pixels.data() + index * 4;
+            std::array<std::uint8_t, 3> rgb;
+            for (int c = 0; c < 3; ++c)
+                rgb[c] = static_cast<std::uint8_t>(255 - ((255 - pixel[c]) * pixel[3] + 127) / 255);
+            const auto sample = sample_ink(rgb.data(), rgb.data(), white, 1.);
+            std::copy_n(sample.ink.data(), 3, colors.data() + (i * cells + index) * 3);
+        }
+    }
+    return colors;
 }
 
 MosaicReference prepare_mosaic_reference(const PreparedArtwork& artwork, int size) {
@@ -119,7 +172,6 @@ MosaicReference prepare_mosaic_reference(const PreparedArtwork& artwork, int siz
     const auto& comparison = unadjusted.pixels.empty() ? pixels : unadjusted;
     const Image overlay = artwork.backdrop_overlay.pixels.empty()
         ? Image{} : resize_image(artwork.backdrop_overlay, size, size, true);
-    constexpr std::array<double, 3> white{1, 0, 0};
     const auto matte = oklab(artwork.matte.data());
     const double matte_depth = std::hypot(white[0] - matte[0], matte[1], matte[2]);
     const double matte_contrast = std::clamp((matte_depth - .065) / .235, 0., 1.);
@@ -134,27 +186,12 @@ MosaicReference prepare_mosaic_reference(const PreparedArtwork& artwork, int siz
     std::vector<std::uint8_t> levels(size * size);
     std::array<double, 256> histogram{};
     for (int index = 0; index < size * size; ++index) {
-        const auto appearance = oklab(comparison.pixels.data() + index * 4);
         const double matte_visibility = overlay.pixels.empty() ? 1. : 1 - overlay.pixels[index * 4 + 3] / 255.;
-        const double distance = std::lerp(
-            std::hypot(appearance[0] - white[0], appearance[1], appearance[2]),
-            std::hypot(appearance[0] - matte[0], appearance[1] - matte[1], appearance[2] - matte[2]),
-            matte_visibility);
-        const double difference = std::clamp((distance - .035) / .03, 0., 1.);
-        const double match = 1 - difference * difference * (3 - 2 * difference);
+        const auto [ink, distance, match, darkness] = sample_ink(
+            pixels.pixels.data() + index * 4, comparison.pixels.data() + index * 4, matte, matte_visibility);
         matte_match[index] = match;
-        reference.has_artwork |= difference > 0;
-        std::array<double, 3> color;
-        for (int channel = 0; channel < 3; ++channel)
-            color[channel] = pixels.pixels[index * 4 + channel] / 255.0;
-        const double luminance = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114;
-        const double ink_scale = 1 / (1 + 0.65 * luminance);
-        for (int channel = 0; channel < 3; ++channel) {
-            const double art_ink = color[channel] * ink_scale;
-            const double quiet_ink = .65 + .32 * (color[channel] - luminance);
-            reference.ink_colors[index * 3 + channel] = static_cast<std::uint8_t>(std::nearbyint(255 * std::lerp(art_ink, quiet_ink, match)));
-        }
-        const double darkness = std::max(1 - luminance, *std::max_element(color.begin(), color.end()) - *std::min_element(color.begin(), color.end()));
+        reference.has_artwork |= distance > .035;
+        std::copy_n(ink.data(), 3, reference.ink_colors.data() + index * 3);
         const double contrast = std::min(1., 1.15 * distance);
         const double tone = std::lerp(darkness, contrast, matte_contrast * matte_visibility);
         levels[index] = static_cast<std::uint8_t>(std::nearbyint(tone * (1 - match) * 255));

@@ -659,6 +659,121 @@ def test_stamps_require_still_artwork(engine):
         engine.generate("QR", animated, mode="stamps")
 
 
+def test_picture_uses_beaded_frames_and_linked_dots_by_default(engine, reference_png):
+    payload = b"https://example.com/photo"
+    options = dict(mode="picture", version=4, scale=12, seed=42)
+    default, = engine.generate(payload, reference_png, **options).results
+    explicit, = engine.generate(payload, reference_png, eye_frame="dots", eye_ball="small-dots", **options).results
+    assert explicit == default
+    decode_frames(default.image, payload)
+    decode_frames(default.preview, payload)
+    for field in ("eye_frame", "eye_ball"):
+        for invalid in ("stamp", "follow-body"):
+            with pytest.raises(OpenQRError, match="eye"):
+                engine.generate(payload, reference_png, **options, **{field: invalid})
+
+
+@pytest.mark.parametrize("version,scale", [(1, 12), (3, 12), (9, 3), (40, 3)])
+def test_picture_without_artwork_keeps_vector_eyes_and_verified_previews(engine, version, scale):
+    payload = b"QR"
+    options = dict(mode="picture", version=version, scale=scale, seed=42)
+    default, = engine.generate(payload, **options).results
+    custom, = engine.generate(payload, eye_frame="rounded", eye_ball="circle", **options).results
+    assert default.image != custom.image
+    assert vector_geometry_digest(default.svg) != vector_geometry_digest(custom.svg)
+    for entry in (default, custom):
+        decode_frames(entry.image, payload)
+        decode_frames(entry.preview, payload)
+        with Image.open(io.BytesIO(entry.image)) as image:
+            center = image.convert("RGB").getpixel((15 * scale // 2, 15 * scale // 2))
+        assert 0 < center[0] < 255 and center[0] == center[1] == center[2]
+        assert f"#{bytes(center).hex()}" in {node.get("fill") for node in ET.fromstring(entry.svg)}
+
+
+def test_monochrome_picture_keeps_black_eyes_and_grayscale_artwork(engine, reference_png):
+    payload = b"QR"
+    entry, = engine.generate(payload, reference_png, mode="picture", version=9, scale=12, seed=42,
+                             eye_frame="square", eye_ball="circle", color=False).results
+    decode_frames(entry.image, payload)
+    with Image.open(io.BytesIO(entry.image)) as image:
+        rgb = np.asarray(image.convert("RGB"))
+    assert not np.ptp(rgb, axis=2).any()
+    assert not rgb[54, 54].any()
+    assert not rgb[90, 90].any()
+    assert (rgb[66, 66] == 255).all()
+
+
+@pytest.mark.parametrize("field", ["eye_frame", "eye_ball"])
+def test_picture_shapes_change_only_the_selected_eye_part(engine, reference_png, field):
+    payload = b"Picture"
+    scale = 12
+    options = dict(mode="picture", version=9, scale=scale, seed=42, eye_frame="square", eye_ball="square")
+    images = []
+    for shape in ("square", "circle"):
+        entry, = engine.generate(payload, reference_png, **{**options, field: shape}).results
+        decode_frames(entry.image, payload)
+        with Image.open(io.BytesIO(entry.image)) as image:
+            images.append(np.asarray(image.convert("RGB")))
+    changed = np.any(images[0] != images[1], axis=2)
+    finders = [(0, 0, 7), (46, 0, 7), (0, 46, 7)]
+    alignments = [(24, 4, 5), (4, 24, 5), (24, 24, 5), (44, 24, 5), (24, 44, 5), (44, 44, 5)]
+    for x, y, side in finders + alignments:
+        eye = changed[(y + 4) * scale:(y + 4 + side) * scale, (x + 4) * scale:(x + 4 + side) * scale]
+        center = np.zeros_like(eye)
+        inset = 2 * scale - 1
+        center[inset:-inset, inset:-inset] = True
+        assert eye[center].any() == (field == "eye_ball")
+        assert eye[~center].any() == (field == "eye_frame")
+        eye[:] = False
+    assert not changed.any()
+
+
+@pytest.mark.parametrize("background", ["transparent", "#253058"])
+def test_picture_eyes_follow_local_artwork_and_leave_clear_areas_neutral(engine, background):
+    source = Image.new("RGBA", (512, 512))
+    source.paste((182, 44, 36, 255), (0, 0, 128, 128))
+    source.paste((35, 150, 45, 255), (384, 0, 512, 128))
+    source.paste((55, 72, 182, 255), (384, 384, 512, 512))
+    data = io.BytesIO()
+    source.save(data, format="PNG")
+    payload = b"Picture"
+    scale = 12
+    entry, = engine.generate(payload, data.getvalue(), mode="picture", version=9, scale=scale,
+                             seed=42, background_color=background).results
+    decode_frames(entry.image, payload)
+    with Image.open(io.BytesIO(entry.image)) as image:
+        modules = np.asarray(image.convert("RGB"))[4 * scale + scale // 2:-4 * scale:scale, 4 * scale + scale // 2:-4 * scale:scale]
+    for y, x, channel in [(0, 0, 0), (0, 46, 1), (44, 44, 2)]:
+        offset = 2 if y == 44 else 3
+        for pixel in (modules[y, x], modules[y + offset, x + offset]):
+            assert np.argmax(pixel) == channel and np.ptp(pixel) > 30
+    neutral = modules[49, 3]
+    np.testing.assert_array_equal(neutral, [166, 166, 166])
+    np.testing.assert_array_equal(modules[46, 0], neutral)
+    np.testing.assert_array_equal(modules[26, 26], neutral)
+
+
+def test_animated_picture_eyes_track_each_frame_and_keep_timing(engine):
+    frames = []
+    for color in ((180, 50, 40), (35, 60, 170)):
+        frame = Image.new("RGB", (128, 128), "white")
+        frame.paste(color, (0, 0, 40, 40))
+        frames.append(frame)
+    data = io.BytesIO()
+    frames[0].save(data, format="GIF", save_all=True, append_images=frames[1:], duration=[90, 170], loop=3)
+    payload = b"Animation"
+    entry, = engine.generate(payload, data.getvalue(), mode="picture", version=8, scale=12, seed=42,
+                             eye_frame="rounded", eye_ball="circle").results
+    assert entry.verified_frames == entry.total_frames == 2
+    for encoded in (entry.image, entry.preview):
+        assert decode_frames(encoded, payload) == ([90, 170], 3)
+        with Image.open(io.BytesIO(encoded)) as image:
+            center = int(7.5 * image.width / 57)
+            for frame, channel in zip(ImageSequence.Iterator(image), (0, 2), strict=True):
+                rgb = frame.convert("RGB").getpixel((center, center))
+                assert np.argmax(rgb) == channel and max(rgb) - min(rgb) > 30
+
+
 @pytest.mark.parametrize("image_format", ["PNG", "JPEG", "WEBP"])
 def test_still_picture_mode_decodes_common_input_formats(engine, reference_png, image_format):
     output = io.BytesIO()

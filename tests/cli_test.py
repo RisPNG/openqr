@@ -66,6 +66,22 @@ def test_cli_payload_file_retains_nul_and_unicode_input_paths(cli, tmp_path):
         assert any(code.bytes == payload for code in codes)
 
 
+def test_cli_renders_picture_with_the_selected_eyes(cli, tmp_path):
+    source = Path(__file__).parent / "fixtures" / "playstation.jpg"
+    images = []
+    for options in ([], ["--eye-frame", "rounded", "--eye-ball", "circle"]):
+        process = subprocess.run([str(cli), "--payload", "Picture", "--reference", str(source), "--output", str(tmp_path),
+                                  "--mode", "picture", "--version", "8", "--seed", "42", *options],
+                                 capture_output=True, encoding="utf-8")
+        assert process.returncode == 0, process.stderr
+        entry, = json.loads(process.stdout)["results"]
+        with Image.open(tmp_path / entry["file"]) as image:
+            assert any(code.bytes == b"Picture" for code in zxingcpp.read_barcodes(image.convert("RGB")))
+            scale = image.width // 57
+            images.append(image.crop((4 * scale, 4 * scale, 11 * scale, 11 * scale)).tobytes())
+    assert images[0] != images[1]
+
+
 def test_cli_renders_stamps_with_the_selected_options(cli, tmp_path):
     source = Path(__file__).parent / "fixtures" / "playstation.jpg"
     process = subprocess.run([str(cli), "--payload", "Stamps", "--reference", str(source), "--output", str(tmp_path),
