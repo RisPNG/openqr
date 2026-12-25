@@ -4,7 +4,7 @@ defmodule OpenQR.Engine.MixProject do
   def project do
     [
       app: :openqr_engine,
-      version: "0.4.3",
+      version: "0.4.4",
       elixir: ">= 1.18.0",
       compilers: [:openqr] ++ Mix.compilers()
     ]

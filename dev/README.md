@@ -2,7 +2,7 @@
 
 OpenQR is a C11/C++20 QR artwork engine with a versioned C API. [OpenQR Web](https://github.com/rispng/openqr-web) is the separate Phoenix and Ash application. The engine has no database, HTTP server, Python runtime, or BEAM dependency.
 
-The engine owns QR planning, Reed-Solomon correction budgets, artwork scoring, rendering, image preparation, and output verification. It reuses Nayuki for encoding, ZXing-C++ for independent decoding, Blend2D for raster geometry, and native image codecs. Dependencies are pinned to source revisions and archive hashes. See [third-party notices](../THIRD_PARTY.md).
+The engine owns QR planning, Reed-Solomon correction budgets, artwork scoring, rendering, image preparation, and output verification. It reuses Nayuki for encoding, ZXing-C++ for independent decoding, Blend2D for raster geometry, and native image codecs. Dependencies are pinned to source revisions and archive hashes.
 
 ## Build
 
@@ -16,7 +16,9 @@ mise exec -- ctest --test-dir build -C Release --output-on-failure
 mise exec -- cmake --install build --config Release --prefix dist --component OpenQR
 ```
 
-The installed SDK contains the shared library, CLI, C header, CMake package, and third-party license notices. Native dependencies are linked into OpenQR. The platform C/C++ runtime remains a system requirement. A first build downloads the pinned component sources.
+The installed SDK contains the shared library, CLI, C header, CMake package, and license files under `share/openqr/licenses`. Native dependencies are linked into OpenQR. The platform C/C++ runtime remains a system requirement. A first build downloads the pinned component sources.
+
+This software is based in part on the work of the Independent JPEG Group.
 
 The CI matrix builds and executes native tests on Windows, Linux, and macOS for x86_64 and ARM64. A matrix definition alone does not establish passing platform qualification. Local verification results should be reported separately from CI results.
 
@@ -128,6 +130,8 @@ References are limited to 10 MiB, 16 million pixels per source frame, and 60 fra
 Website discovery, icon downloading, authentication, and persistence belong to the host application. A host can fetch an icon once and pass its bytes as artwork. This keeps network policy and credentials outside the processing library.
 
 ## Reference fidelity
+
+OpenQR extends Nayuki's encoder to track module roles, codeword ownership, block capacities, and payload capacity. When the terminator ends on a byte boundary and space remains, the encoder inserts a zero codeword to match Segno's fixed-mask matrices. The GIF quantizer uses Pillow's C code without the Python runtime.
 
 The implementation retains the ordered correction-level search, mask and rotation candidates, per-block codeword budgets, artwork fractions, exposure retries, and verified-frame acceptance. Source-derived native tests cover fixed-mask encoding across all QR versions, block ownership, seeded random sequences, planner edits, scoring, and image processing. Integration tests exercise the public C API through Python and decode outputs with an independent ZXing installation.
 

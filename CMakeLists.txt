@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(OpenQR VERSION 0.4.3 LANGUAGES C CXX)
+project(OpenQR VERSION 0.4.4 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -111,7 +111,7 @@ write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/OpenQRConfigVersion
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/OpenQRConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/OpenQRConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/OpenQR COMPONENT OpenQR)
-install(FILES README.md LICENSE THIRD_PARTY.md DESTINATION share/openqr COMPONENT OpenQR)
+install(FILES README.md LICENSE DESTINATION share/openqr COMPONENT OpenQR)
 install(FILES dev/README.md DESTINATION share/openqr/dev COMPONENT OpenQR)
 install(FILES "${OpenQR_BUILD_ID_FILE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/openqr
     COMPONENT OpenQR)

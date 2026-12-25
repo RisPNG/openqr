@@ -2,6 +2,4 @@
 
 <p align="center">A native engine for creating and verifying styled QR codes.</p>
 
-## License
-
-OpenQR's original code is available under the [BSD Zero Clause License (0BSD)](LICENSE). Third-party code and artwork retain their own terms. See the [third-party notices](THIRD_PARTY.md) for details.
+<p align="center"><a href="LICENSE">BSD Zero Clause License (0BSD)</a></p>
